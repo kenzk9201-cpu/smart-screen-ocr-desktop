@@ -1,0 +1,26 @@
+{
+  "name": "Smart Screen OCR",
+  "short_name": "Smart OCR",
+  "description": "專為 iPhone 與 iPad 打造的觸控版 AI 螢幕截圖文字辨識、翻譯、多輪對話與自然語音朗讀工具。",
+  "lang": "zh-TW",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

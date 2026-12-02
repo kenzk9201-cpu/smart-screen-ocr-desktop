@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <!-- 支援 iPhone 動態島 / 瀏海與底部 Home 條安全區適配 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Smart OCR" />
+  <meta name="theme-color" content="#0f172a" id="themeColorMeta" />
+  <meta name="description" content="iPhone / iPad 觸控版智慧截圖辨識、自然語音朗讀與 AI 即時查找翻譯工具" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png" />
+  <link rel="icon" type="image/png" href="icons/favicon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>Smart Screen OCR — iPhone / iPad 觸控版</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- 頂部精簡工具列（避開 iOS 狀態列安全區） -->
+    <header class="app-header">
+      <div class="brand-area">
+        <img class="brand-icon" src="icons/icon-192.png" alt="Smart OCR 圖示" width="30" height="30" />
+        <div class="brand-text">
+          <h1 class="brand-title">Smart Screen OCR</h1>
+          <span class="model-pill" id="activeModelPill">gemini-2.5-flash-lite</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="icon-pill-btn" id="openShortcutGuideBtn" aria-label="開啟 iPhone / iPad 捷徑設定教學">
+          <span>⚡ 捷徑</span>
+        </button>
+        <button type="button" class="icon-pill-btn" id="openSettingsBtn" aria-label="開啟設定與配色">
+          <span>⚙️ 設定</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 隱藏的原生檔案與相機選取器 -->
+    <input type="file" id="photoFileInput" accept="image/*" hidden />
+    <input type="file" id="cameraFileInput" accept="image/*" capture="environment" hidden />
+
+    <!-- 主工作區：iPhone 直向為上下畫布+可展開抽屜；iPad 橫向 (>=860px) 為左右雙欄 -->
+    <main class="workspace-grid" id="workspaceGrid">
+      <!-- 左側 / 上方：圖片載入入口與觸控框選畫布 -->
+      <section class="stage-pane" id="stagePane" aria-label="圖片截圖與框選區域">
+        <!-- 尚未載入圖片時的 4 種快速匯入中心 -->
+        <div class="capture-hub" id="captureHub">
+          <!-- iOS 捷徑啟動時 (?from=shortcut) 顯示超大拇指友善貼上按鈕 -->
+          <div class="shortcut-hero-banner" id="shortcutAutoPasteBanner" hidden>
+            <p class="shortcut-hero-title">⚡ 已從 iOS 捷徑啟動</p>
+            <button type="button" class="hero-paste-btn" id="shortcutPasteHeroBtn">
+              📋 點一下立即貼上剛才的截圖並框選
+            </button>
+            <p class="shortcut-hero-hint">依 iOS Safari 隱私規範，輕點上方按鈕即可立即載入剪貼簿截圖。</p>
+          </div>
+
+          <div class="hub-intro">
+            <h2 class="hub-heading">觸控框選截圖，即時辨識與翻譯</h2>
+            <p class="hub-desc">貼上截圖、從相簿選取或直接拍照，單指拖曳即可精準辨識、發音與詢問 AI。</p>
+          </div>
+
+          <div class="capture-actions-grid">
+            <button type="button" class="capture-primary-btn" id="pasteClipboardBtn">
+              <span class="capture-btn-title">📋 貼上剪貼簿截圖</span>
+              <span class="capture-btn-sub">支援 iOS 截圖拷貝與 iPad 鍵盤 Cmd+V</span>
+            </button>
+
+            <button type="button" class="capture-secondary-btn" id="pickPhotoBtn">
+              <span class="capture-btn-title">🖼️ 相簿 / 檔案選取</span>
+              <span class="capture-btn-sub">支援 iPad 分割畫面拖放圖片</span>
+            </button>
+
+            <button type="button" class="capture-secondary-btn" id="takePhotoBtn">
+              <span class="capture-btn-title">📷 相機即時拍照</span>
+              <span class="capture-btn-sub">拍攝講義、菜單、看板即拍即辨</span>
+            </button>
+          </div>
+
+          <div class="hub-footer-bar">
+            <button type="button" class="text-link-btn" id="hubShortcutTipBtn">
+              ⚡ 設定 iPhone 背面輕點截圖捷徑 ↗
+            </button>
+          </div>
+        </div>
+
+        <!-- 載入圖片後的滿版觸控框選畫布 -->
+        <div class="crop-stage" id="cropStage" hidden>
+          <div class="stage-toolbar">
+            <button type="button" class="stage-btn primary" id="ocrFullImageBtn">🔍 辨識整張圖片</button>
+            <button type="button" class="stage-btn" id="pasteAgainBtn">📋 貼上新圖</button>
+            <button type="button" class="stage-btn" id="replaceImageBtn">🖼️ 換圖</button>
+            <button type="button" class="stage-btn danger-ghost" id="clearStageBtn" aria-label="清除目前圖片">✕</button>
+          </div>
+
+          <!-- 互動截圖容器：touch-action: none 避免單指框選時頁面捲動 -->
+          <div class="crop-viewport" id="cropViewport">
+            <div class="crop-image-wrapper" id="cropImageWrapper">
+              <img id="sourceImage" class="source-image" alt="待辨識的截圖畫面" draggable="false" />
+              <!-- 框選矩形（含 4 個角落觸控拖曳把手與 AI 掃描光條） -->
+              <div class="crop-selection-box" id="cropSelectionBox" hidden>
+                <div class="scan-line" aria-hidden="true"></div>
+                <span class="crop-handle handle-nw" data-handle="nw" aria-label="調整左上角"></span>
+                <span class="crop-handle handle-ne" data-handle="ne" aria-label="調整右上角"></span>
+                <span class="crop-handle handle-sw" data-handle="sw" aria-label="調整左下角"></span>
+                <span class="crop-handle handle-se" data-handle="se" aria-label="調整右下角"></span>
+                <span class="crop-dimension-badge" id="cropDimensionBadge"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 框選後快速操作列 -->
+          <div class="crop-quick-bar" id="cropQuickBar">
+            <span class="stage-guide-hint" id="stageGuideHint">單指在圖片上拖曳框選文字區域，或拖曳四角把手微調範圍</span>
+            <div class="crop-quick-btns" id="cropQuickBtns" hidden>
+              <button type="button" class="stage-btn primary" id="runCropOcrBtn">✨ 辨識框選區域</button>
+              <button type="button" class="stage-btn" id="saveCropImgBtn">🖼️ 另存裁切圖</button>
+              <button type="button" class="stage-btn" id="resetCropBtn">↺ 重選</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右側（iPad）/ 底部可展開抽屜（iPhone）：OCR 辨識結果與 AI 查找翻譯面板 -->
+      <aside class="inspector-pane" id="inspectorSheet" aria-label="辨識結果與 AI 對話面板">
+        <div class="sheet-header">
+          <button type="button" class="sheet-grab-btn" id="sheetToggleBtn" aria-expanded="false" aria-label="展開或收合結果抽屜">
+            <span class="sheet-grab-bar" aria-hidden="true"></span>
+          </button>
+          <div class="inspector-tabs" role="tablist">
+            <button type="button" class="tab-btn active" id="tabOcrBtn" role="tab" aria-selected="true">
+              📝 辨識結果
+            </button>
+            <button type="button" class="tab-btn" id="tabChatBtn" role="tab" aria-selected="false">
+              ✨ 查找 / 翻譯
+            </button>
+          </div>
+        </div>
+
+        <!-- 分頁一：OCR 辨識結果與操作卡片 -->
+        <div class="inspector-panel active" id="ocrPanel" role="tabpanel">
+          <div class="ocr-status-row">
+            <span class="spinner" id="ocrSpinner" hidden></span>
+            <span class="ocr-status-text" id="ocrStatusLabel">載入截圖並框選區域後，辨識文字將顯示於此</span>
+          </div>
+
+          <textarea
+            id="ocrResultTextarea"
+            class="ocr-textarea"
+            autocomplete="off"
+            placeholder="辨識完成的文字可在此編輯、反白選取局部字詞後複製、發音或查詢 AI..."
+          ></textarea>
+
+          <div class="ocr-actions-grid">
+            <button type="button" class="action-btn" id="copyOcrBtn">📋 複製文字</button>
+            <button type="button" class="action-btn" id="speakOcrBtn">🔊 發音</button>
+            <button type="button" class="action-btn primary" id="askAiBtn">✨ 查詢 AI</button>
+            <button type="button" class="action-btn" id="translateOcrBtn">🌐 翻譯</button>
+            <button type="button" class="action-btn" id="shareCropBtn">🖼️ 另存圖片</button>
+            <button type="button" class="action-btn" id="retryOcrBtn">🔄 重試</button>
+          </div>
+        </div>
+
+        <!-- 分頁二：Gemini 查找與翻譯多輪對話面板 -->
+        <div class="inspector-panel" id="chatPanel" role="tabpanel" hidden>
+          <div class="context-card">
+            <div class="context-card-top">
+              <label for="chatContextTextarea" class="context-title">📌 查詢文字上下文（可直接編修）</label>
+              <button type="button" class="mini-btn" id="copyContextBtn">📋 複製</button>
+            </div>
+            <textarea
+              id="chatContextTextarea"
+              class="context-textarea"
+              autocomplete="off"
+              placeholder="貼上或從辨識結果帶入要查詢的文字..."
+            ></textarea>
+          </div>
+
+          <!-- 4 個一鍵快速提問 Chips -->
+          <div class="quick-chips">
+            <button type="button" class="chip-btn" data-prompt="請幫我解釋這段文字的意思與背景重點">💡 解釋意思</button>
+            <button type="button" class="chip-btn" data-prompt="請將這段文字自然流暢地翻譯成繁體中文（若原文為繁中則翻譯為英文）">🌐 翻譯文字</button>
+            <button type="button" class="chip-btn" data-prompt="請幫我整理這段內容的條列式重點摘要">📝 重點摘要</button>
+            <button type="button" class="chip-btn" data-prompt="如果這是一段程式碼或專有名詞，請解析其語法與用途">💻 解析名詞/程式</button>
+          </div>
+
+          <div class="chat-messages" id="chatMessages" aria-live="polite"></div>
+
+          <div class="chat-input-bar">
+            <textarea
+              id="chatInput"
+              class="chat-input"
+              rows="1"
+              autocomplete="off"
+              placeholder="輸入問題繼續追問 AI..."
+            ></textarea>
+            <button type="button" class="send-btn" id="sendChatBtn">送出</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- 設定與連動配色彈窗 -->
+    <div class="modal-backdrop" id="settingsModal" hidden role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 id="settingsModalTitle">⚙️ AI 模型、語音與連動配色設定</h2>
+          <button type="button" class="modal-close-btn" id="closeSettingsBtn" aria-label="關閉設定">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <!-- AI 模型選單（嚴格遵守強制模型清單） -->
+          <div class="form-group">
+            <label for="modelSelect">🤖 AI 模型選擇</label>
+            <select id="modelSelect" class="form-control">
+              <optgroup label="⭐ 預設模型（Gemini 2.5 免費模型）">
+                <option value="gemini-2.5-flash-lite" selected>gemini-2.5-flash-lite（預設推薦：免費超輕量極速）</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash（免費模型）</option>
+              </optgroup>
+              <optgroup label="🚀 Gemini 4.0 系列">
+                <option value="gemini-4.0-hydrogen">gemini-4.0-hydrogen</option>
+                <option value="gemini-4.0-flash-lite">gemini-4.0-flash-lite</option>
+                <option value="gemini-4.0-flash">gemini-4.0-flash</option>
+              </optgroup>
+              <optgroup label="⚡ Gemini 3.x 系列（僅保留 Flash-Lite）">
+                <option value="gemini-3.8-flash-lite">gemini-3.8-flash-lite</option>
+              </optgroup>
+              <optgroup label="🌐 OpenAI 免費 / 輕量模型系列">
+                <option value="gpt-4o-mini">gpt-4o-mini</option>
+                <option value="gpt-4.1-nano">gpt-4.1-nano</option>
+              </optgroup>
+              <optgroup label="✏️ 自訂模型">
+                <option value="__custom__">✏️ 手動輸入自訂模型 ID (Custom Model ID)</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="sub-card" id="customModelBox" hidden>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="customModelIdInput">✏️ 手動輸入自訂模型 ID</label>
+                <input type="text" id="customModelIdInput" class="form-control" autocomplete="off" spellcheck="false" placeholder="例如：gemini-2.5-pro 或 gpt-4.1-mini" />
+              </div>
+              <div class="form-group">
+                <label for="customProviderSelect">API 類型</label>
+                <select id="customProviderSelect" class="form-control">
+                  <option value="auto">自動判斷</option>
+                  <option value="gemini">Google Gemini API</option>
+                  <option value="openai">OpenAI / 相容 API</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- API 金鑰設定（僅儲存於本機 localStorage） -->
+          <div class="form-group">
+            <label for="geminiApiKeyInput">🔑 Google Gemini API Key（僅存於手機本機）</label>
+            <input type="text" id="geminiApiKeyInput" class="form-control masked-input" autocomplete="off" spellcheck="false" placeholder="貼上 AIzaSy... 開頭的 Gemini API Key" />
+            <p class="field-hint">
+              金鑰僅儲存在裝置本機，直接連線官方端點。可至
+              <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio ↗</a> 免費申請。
+            </p>
+          </div>
+
+          <div class="form-group">
+            <label for="openaiApiKeyInput">🌐 OpenAI API Key（選用，使用 OpenAI 模型時必填）</label>
+            <input type="text" id="openaiApiKeyInput" class="form-control masked-input" autocomplete="off" spellcheck="false" placeholder="貼上 sk-... 開頭的 OpenAI API Key" />
+          </div>
+
+          <div class="form-group">
+            <label for="openaiBaseUrlInput">🔗 OpenAI 自訂 Base URL（預設 https://api.openai.com/v1）</label>
+            <input type="text" id="openaiBaseUrlInput" class="form-control" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" />
+          </div>
+
+          <hr class="modal-divider" />
+
+          <!-- 自然語音發音引擎設定（Google Gemini 官方自然語音 + 系統 Google 地端優先） -->
+          <div class="form-group">
+            <label for="ttsModeSelect">🔊 語音發音模式</label>
+            <select id="ttsModeSelect" class="form-control">
+              <option value="google-gemini" selected>✨ Google Gemini 官方自然語音（推薦・需 Gemini Key）</option>
+              <option value="system-local">🔊 系統內建地端語音（Google 地端 / iOS 增強語音・離線可用）</option>
+            </select>
+          </div>
+
+          <div class="sub-card" id="geminiVoiceBox">
+            <label for="geminiTtsVoiceSelect">✨ Gemini 官方自然聲線</label>
+            <select id="geminiTtsVoiceSelect" class="form-control">
+              <option value="Kore" selected>Kore（清亮自然・推薦）</option>
+              <option value="Aoede">Aoede（溫潤柔和）</option>
+              <option value="Puck">Puck（輕快活潑）</option>
+              <option value="Charon">Charon（低沉穩重）</option>
+              <option value="Fenrir">Fenrir（清晰俐落）</option>
+              <option value="Leda">Leda（優雅知性）</option>
+            </select>
+          </div>
+
+          <div class="sub-card" id="systemVoiceBox" hidden>
+            <label for="systemVoiceSelect">🖥️ 系統內建地端語音（優先排序 Google 地端語音）</label>
+            <select id="systemVoiceSelect" class="form-control">
+              <option value="">⭐ 自動選擇最佳 Google 地端語音</option>
+            </select>
+          </div>
+
+          <div class="rate-row">
+            <label for="speechRateRange" class="rate-label">語速</label>
+            <input type="range" id="speechRateRange" min="0.7" max="1.5" step="0.1" value="1.0" />
+            <span class="rate-badge" id="speechRateValue">1.0x</span>
+            <button type="button" class="stage-btn" id="testVoiceBtn">🔊 試聽</button>
+          </div>
+
+          <hr class="modal-divider" />
+
+          <!-- 全介面連動配色系統 -->
+          <div class="form-group">
+            <label>🎨 全介面連動配色（同步套用至主畫面、框選光暈、辨識卡片與對話泡泡）</label>
+            <div class="theme-preset-grid" id="themePresetGrid">
+              <button type="button" class="theme-chip active" data-theme-preset="midnight">🌌 深藍夜空</button>
+              <button type="button" class="theme-chip" data-theme-preset="aurora-emerald">🌿 翡翠森霧</button>
+              <button type="button" class="theme-chip" data-theme-preset="violet-nebula">🔮 紫羅蘭星雲</button>
+              <button type="button" class="theme-chip" data-theme-preset="amber-obsidian">🔥 琥珀曜石</button>
+              <button type="button" class="theme-chip" data-theme-preset="daylight-clean">☀️ 晨光純白</button>
+              <button type="button" class="theme-chip" data-theme-preset="paper-warm">📖 溫潤羊皮紙</button>
+              <button type="button" class="theme-chip" data-theme-preset="custom">🎨 自訂配色</button>
+            </div>
+          </div>
+
+          <div class="sub-card" id="customThemeBox" hidden>
+            <div class="color-picker-grid">
+              <label class="color-field" for="customBgPrimary">
+                <span>背景底色</span>
+                <input type="color" id="customBgPrimary" value="#0f172a" />
+              </label>
+              <label class="color-field" for="customBgSurface">
+                <span>卡片面板</span>
+                <input type="color" id="customBgSurface" value="#1e293b" />
+              </label>
+              <label class="color-field" for="customAccentColor">
+                <span>強調光暈</span>
+                <input type="color" id="customAccentColor" value="#38bdf8" />
+              </label>
+              <label class="color-field" for="customAccentSecondary">
+                <span>漸層輔色</span>
+                <input type="color" id="customAccentSecondary" value="#7c3aed" />
+              </label>
+              <label class="color-field" for="customTextPrimary">
+                <span>主要文字</span>
+                <input type="color" id="customTextPrimary" value="#f8fafc" />
+              </label>
+            </div>
+            <button type="button" class="stage-btn" id="resetCustomThemeBtn">↩️ 還原預設色</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="action-btn" id="cancelSettingsBtn">取消</button>
+          <button type="button" class="action-btn primary" id="saveSettingsBtn">💾 儲存設定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- iPhone / iPad 捷徑設定教學彈窗 -->
+    <div class="modal-backdrop" id="shortcutGuideModal" hidden role="dialog" aria-modal="true" aria-labelledby="shortcutGuideTitle">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 id="shortcutGuideTitle">⚡ iPhone / iPad 一鍵截圖捷徑教學</h2>
+          <button type="button" class="modal-close-btn" id="closeShortcutGuideBtn" aria-label="關閉教學">✕</button>
+        </div>
+
+        <div class="modal-body guide-content">
+          <p class="guide-lead">搭配 iOS「捷徑」與「背面輕點」，在任何 App 畫面輕點機背兩下即可立刻截圖辨識！</p>
+
+          <div class="form-group">
+            <label for="shortcutUrlInput">🔗 您的專屬捷徑啟動網址</label>
+            <div class="copy-url-row">
+              <input type="text" id="shortcutUrlInput" class="form-control" readonly />
+              <button type="button" class="action-btn primary" id="copyShortcutUrlBtn">📋 複製</button>
+            </div>
+          </div>
+
+          <div class="sub-card">
+            <h3 class="guide-subhead">步驟 1：建立 3 行 iOS 捷徑</h3>
+            <ol class="guide-steps">
+              <li>打開 iPhone / iPad 內建的 <strong>「捷徑」App</strong>，點右上角 <code>＋</code> 新增捷徑並命名為「智慧截圖 OCR」。</li>
+              <li>依序加入 3 個動作：
+                <ul>
+                  <li>① <strong>拍攝螢幕截圖</strong></li>
+                  <li>② <strong>拷貝到剪貼簿</strong>（輸入來源自動連結「螢幕截圖」）</li>
+                  <li>③ <strong>打開 URL</strong>（貼上上方專屬捷徑啟動網址）</li>
+                </ul>
+              </li>
+            </ol>
+          </div>
+
+          <div class="sub-card">
+            <h3 class="guide-subhead">步驟 2：綁定實體快捷手勢</h3>
+            <ul class="guide-steps">
+              <li><strong>背面輕點</strong>：系統設定 → 輔助使用 → 觸控 → 背面輕點 → 輕點兩下 → 選擇「智慧截圖 OCR」。</li>
+              <li><strong>動作按鈕 (iPhone 15 Pro / 16 系列)</strong>：設定 → 動作按鈕 → 捷徑 → 選擇「智慧截圖 OCR」。</li>
+              <li><strong>輔助觸控 (小白點)</strong>：可綁定至單點、雙點或長按手勢，iPad 同樣適用。</li>
+            </ul>
+          </div>
+
+          <div class="sub-card">
+            <h3 class="guide-subhead">步驟 3：Safari 加入主畫面（全螢幕 App 體驗）</h3>
+            <p class="field-hint">在 Safari 底部點擊「分享」圖示 → 選擇「<strong>加入主畫面</strong>」→ 點擊「新增」，即可從主畫面像原生 App 般全螢幕啟動並離線載入介面。</p>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="action-btn primary" id="doneShortcutGuideBtn">我知道了</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部短暫浮動提示 Toast -->
+    <div class="toast" id="toastBox" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <!-- 依序載入配色模組、AI 客戶端與主應用腳本 -->
+  <script src="themeHelper.js"></script>
+  <script src="aiClient.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

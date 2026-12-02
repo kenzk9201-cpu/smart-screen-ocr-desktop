@@ -11,11 +11,14 @@ on:
   # 允許於 GitHub Actions 頁面手動點擊「Run workflow」即時觸發建置
   workflow_dispatch:
   # 推送至 main 分支或推送版本標籤（例如 v1.0.0）時自動觸發建置
+  # 若僅更新 docs/**（iPhone / iPad PWA 網頁），則略過桌面端重新打包
   push:
     branches:
       - "main"
     tags:
       - "v*"
+    paths-ignore:
+      - "docs/**"
 
 # 限制權限以符合最小權限原則（僅保留讀取程式碼與上傳成品權限）
 permissions:

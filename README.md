@@ -49,6 +49,35 @@
 
 ---
 
+## 📱 iPhone / iPad 行動版（PWA）
+
+除了 Windows 與 macOS 桌面版外，本專案亦於 [`docs/`](./docs/) 目錄提供專為 **iPhone 與 iPad 觸控操作最佳化的 PWA 網頁應用程式**，可直接透過 GitHub Pages 部署並加入 iOS 主畫面，享受接近原生 App 的全螢幕智慧選取辨識體驗！
+
+- **線上存取網址（啟用 GitHub Pages 後）**：`https://kenzk9201-cpu.github.io/smart-screen-ocr-desktop/`
+
+### 一、啟用 GitHub Pages 步驟（只需設定一次）
+1. 開啟 GitHub 儲存庫頁面的 **「Settings」→ 左側「Pages」**。
+2. 在 **Build and deployment → Source** 選擇 **`Deploy from a branch`**。
+3. 在 **Branch** 選擇 **`main`**，資料夾選擇 **`/docs`**，點擊 **「Save」**。
+4. 等待約 1 分鐘完成部署，即可用 iPhone / iPad Safari 開啟上方網址使用（支援離線開啟 App 殼，API Key 僅保存在本機裝置中）。
+
+### 二、Safari「加入主畫面」全螢幕安裝步驟
+1. 使用 iPhone 或 iPad 的 **Safari** 開啟部署網址。
+2. 點擊工具列上的 **「分享」圖示**（方框向上箭頭）。
+3. 往下滑並點選 **「加入主畫面 (Add to Home Screen)」**，確認名稱為 **Smart OCR** 後點擊右上角 **「新增」**。
+4. 之後從主畫面點擊圖示即可全螢幕獨立啟動（自動適配動態島／瀏海與底部安全區，並支援 6 組連動配色主題、自訂色盤、Google Gemini 官方自然語音與系統地端語音）。
+
+### 三、4 種觸控截圖與影像匯入方式
+1. **📋 剪貼簿貼上**：在任何 App 截圖或複製圖片後，回到 Smart OCR 點擊貼上按鈕即可瞬間匯入並框選辨識。
+2. **🖼️ 從相簿選取**：直接從 iOS「照片」挑選已拍攝的螢幕截圖、簡報或文件照片進行自由框選。
+3. **📷 即時相機拍攝**：現場拍攝白板、書頁、外文菜單或招牌，立刻進行 AI 文字辨識、翻譯與語音朗讀。
+4. **⚡ iOS 捷徑＋背面輕點（類三星智慧選取體驗）**：
+   - 開啟 App 內建的 **「⚡ 捷徑教學」** 彈窗，一鍵複製專屬啟動網址（含 `?from=shortcut` 參數）。
+   - 於 iOS「捷徑」App 建立 3 步驟捷徑：**1. 拍攝螢幕截圖 → 2. 拷貝到剪貼簿 → 3. 打開 URL（貼上專屬網址）**。
+   - 前往 iOS **「設定 → 輔助使用 → 觸控 → 背面輕點（點兩下）」**（或 iPhone 動作按鈕／輔助觸控）綁定該捷徑，隨時輕點手機背面即可瞬間截圖並開啟 AI 辨識！
+
+---
+
 ## 🎒 macOS 行動免安裝版 (Portable Edition) 專節
 
 想把 **Smart Screen OCR** 放進隨身碟、外接 SSD 或雲端同步資料夾，無需安裝到「應用程式 (Applications)」即可在多台 Mac 直接使用嗎？本專案提供專屬的 **macOS 行動免安裝版**：

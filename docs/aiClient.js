@@ -1,0 +1,559 @@
+// aiClient.js - Smart Screen OCR iPhone / iPad PWA 核心 AI 與官方自然語音客戶端
+// 採 UMD 匯出：支援瀏覽器 (window.SmartOcrAiClient) 與 Node.js (module.exports) 單元測試
+
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+  if (typeof root !== 'undefined') {
+    root.SmartOcrAiClient = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+
+  // 預設模型、端點與語音常數
+  const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+  const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+  const GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+
+  // Google Gemini 官方自然語音預建聲線清單
+  const GEMINI_TTS_VOICES = Object.freeze([
+    { id: 'Kore', label: 'Kore（清亮自然・推薦）' },
+    { id: 'Aoede', label: 'Aoede（溫潤柔和）' },
+    { id: 'Puck', label: 'Puck（輕快活潑）' },
+    { id: 'Charon', label: 'Charon（低沉穩重）' },
+    { id: 'Fenrir', label: 'Fenrir（清晰俐落）' },
+    { id: 'Leda', label: 'Leda（優雅知性）' }
+  ]);
+
+  // 行動版 AI 對話系統提示詞（預設以繁體中文回答）
+  const MOBILE_CHAT_SYSTEM_PROMPT = `你是一個整合在行動版「畫面截圖與文字辨識 (Smart Screen OCR)」應用程式中的智慧助手。
+使用者從 iPhone 或 iPad 截圖／照片中框選並擷取了一段文字（或區域圖片）向你提問。
+請預設使用繁體中文回答（除非使用者要求其他語言），回答請清晰、有條理、適合手機閱讀。`;
+
+  // 局部框選 OCR 專用提示詞
+  const CROP_OCR_PROMPT = `請精準辨識並擷取這張圖片中的所有文字。
+直接輸出辨識出的文字內容（保留原本的換行與段落結構），不要加上任何開場白、引號或解釋。若圖片中完全沒有文字，請簡短描述圖案內容。`;
+
+  /**
+   * 判斷指定模型所屬的 API 供應商 ('gemini' | 'openai')
+   */
+  function resolveProvider(modelId, selectedOption, customProvider) {
+    if (selectedOption === '__custom__' && (customProvider === 'gemini' || customProvider === 'openai')) {
+      return customProvider;
+    }
+    return /^gemini/i.test(modelId || '') ? 'gemini' : 'openai';
+  }
+
+  /**
+   * 從設定物件解析實際 AI API 呼叫組態
+   */
+  function resolveAiConfig(rawSettings) {
+    const data = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
+    const selectedOption = String(data.geminiModel || DEFAULT_MODEL).trim();
+    const customModelId = String(data.customModelId || '').trim();
+    const model = selectedOption === '__custom__' ? (customModelId || DEFAULT_MODEL) : selectedOption;
+    const provider = resolveProvider(model, selectedOption, data.customProvider);
+    const rawBaseUrl = String(data.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL).trim();
+    const openaiBaseUrl = rawBaseUrl.replace(/\/+$/, '') || DEFAULT_OPENAI_BASE_URL;
+
+    return {
+      provider,
+      model,
+      geminiApiKey: String(data.geminiApiKey || '').trim(),
+      openaiApiKey: String(data.openaiApiKey || '').trim(),
+      openaiBaseUrl
+    };
+  }
+
+  /**
+   * 解析 Base64 圖片 Data URL 為 { mimeType, base64Data }
+   */
+  function parseDataUrl(dataUrl) {
+    if (typeof dataUrl !== 'string') {
+      throw new Error('無效的圖片格式');
+    }
+    const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
+    if (!match) {
+      throw new Error('無效的圖片格式');
+    }
+    return {
+      mimeType: match[1],
+      base64Data: match[2]
+    };
+  }
+
+  /**
+   * 建立針對 Gemini 2.5 Flash 最佳化的 GenerationConfig（關閉思考預算以大幅加速 OCR）
+   */
+  function buildFastOcrGenerationConfig(model) {
+    const config = { temperature: 0.1 };
+    if (/gemini-2\.5-flash/i.test(model || '')) {
+      config.thinkingConfig = { thinkingBudget: 0 };
+    }
+    return config;
+  }
+
+  /**
+   * 從失敗的 HTTP 回應中萃取可讀錯誤訊息
+   */
+  async function extractApiError(response, label) {
+    let errText = '';
+    try {
+      errText = await response.text();
+    } catch {
+      errText = '';
+    }
+    let errMsg = `${label} 錯誤 (${response.status})`;
+    try {
+      const errJson = JSON.parse(errText);
+      if (errJson && errJson.error && errJson.error.message) {
+        errMsg = errJson.error.message;
+      }
+    } catch {
+      // 非 JSON 內容沿用狀態碼訊息
+    }
+    return errMsg;
+  }
+
+  /**
+   * 跨環境 Base64 轉 Uint8Array（相容瀏覽器 atob 與 Node.js Buffer）
+   */
+  function base64ToUint8Array(base64) {
+    const clean = String(base64 || '').replace(/\s+/g, '');
+    if (typeof atob === 'function') {
+      const binary = atob(clean);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+    if (typeof Buffer !== 'undefined') {
+      return new Uint8Array(Buffer.from(clean, 'base64'));
+    }
+    throw new Error('目前環境不支援 Base64 解碼');
+  }
+
+  /**
+   * 跨環境 Uint8Array 轉 Base64 字串（相容瀏覽器 btoa 與 Node.js Buffer）
+   */
+  function uint8ArrayToBase64(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (typeof Buffer !== 'undefined' && typeof btoa !== 'function') {
+      return Buffer.from(arr).toString('base64');
+    }
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < arr.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, arr.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  /**
+   * 為原始 24kHz 16-bit mono PCM 位元組補上標準 44-byte RIFF/WAVE 標頭
+   * @param {Uint8Array} pcmBytes - 原始線性 PCM 音訊位元組
+   * @param {number} [sampleRate=24000] - 取樣率（Hz）
+   * @param {number} [channels=1] - 聲道數
+   * @param {number} [bitsPerSample=16] - 位元深度
+   * @returns {Uint8Array} 含 44-byte RIFF/WAVE 檔頭的完整 WAV 位元組
+   */
+  function pcmToWavBytes(pcmBytes, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+    const pcm = pcmBytes instanceof Uint8Array ? pcmBytes : new Uint8Array(pcmBytes);
+    const dataLength = pcm.byteLength;
+    const wavBuffer = new ArrayBuffer(44 + dataLength);
+    const view = new DataView(wavBuffer);
+
+    const writeAscii = (offset, str) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    const blockAlign = (channels * bitsPerSample) / 8;
+    const byteRate = sampleRate * blockAlign;
+
+    // 寫入標準 RIFF / WAVE / fmt / data 標頭（共 44 bytes）
+    writeAscii(0, 'RIFF');
+    view.setUint32(4, 36 + dataLength, true);
+    writeAscii(8, 'WAVE');
+    writeAscii(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM fmt chunk 長度
+    view.setUint16(20, 1, true); // AudioFormat = 1 (PCM)
+    view.setUint16(22, channels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bitsPerSample, true);
+    writeAscii(36, 'data');
+    view.setUint32(40, dataLength, true);
+
+    const out = new Uint8Array(wavBuffer);
+    out.set(pcm, 44);
+    return out;
+  }
+
+  /**
+   * 將 Gemini TTS 回傳的 Base64 PCM 轉換為瀏覽器可播放的 WAV Blob URL 與 Data URL
+   */
+  function pcmToWavBlobUrl(base64Pcm, sampleRate = 24000) {
+    const pcmBytes = base64ToUint8Array(base64Pcm);
+    const wavBytes = pcmToWavBytes(pcmBytes, sampleRate, 1, 16);
+    const dataUrl = `data:audio/wav;base64,${uint8ArrayToBase64(wavBytes)}`;
+
+    let blobUrl = '';
+    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const blob = new Blob([wavBytes], { type: 'audio/wav' });
+      blobUrl = URL.createObjectURL(blob);
+    }
+
+    return { wavBytes, blobUrl, dataUrl };
+  }
+
+  /**
+   * 執行圖片 OCR 文字辨識（支援 Gemini 2.5/4.0/3.8-flash-lite 與 OpenAI 相容端點）
+   */
+  async function ocrImage(imageDataUrl, rawSettings, options = {}) {
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('執行環境缺少 fetch 函式');
+    }
+
+    const config = resolveAiConfig(rawSettings);
+
+    // OpenAI / 相容 API 路線
+    if (config.provider === 'openai') {
+      if (!config.openaiApiKey) {
+        throw new Error('NO_OPENAI_API_KEY');
+      }
+
+      const endpoint = `${config.openaiBaseUrl}/chat/completions`;
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.openaiApiKey}`
+        },
+        body: JSON.stringify({
+          model: config.model,
+          temperature: 0.1,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: CROP_OCR_PROMPT },
+                { type: 'image_url', image_url: { url: imageDataUrl } }
+              ]
+            }
+          ]
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(await extractApiError(response, 'OpenAI API'));
+      }
+
+      const data = await response.json();
+      const text = String(data?.choices?.[0]?.message?.content || '').trim();
+      return { text };
+    }
+
+    // Google Gemini API 路線
+    if (!config.geminiApiKey) {
+      throw new Error('NO_API_KEY');
+    }
+
+    const { mimeType, base64Data } = parseDataUrl(imageDataUrl);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType, data: base64Data } },
+              { text: CROP_OCR_PROMPT }
+            ]
+          }
+        ],
+        generationConfig: buildFastOcrGenerationConfig(config.model)
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(await extractApiError(response, 'Gemini API'));
+    }
+
+    const data = await response.json();
+    const text =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text || '')
+        .join('')
+        .trim() || '';
+    return { text };
+  }
+
+  /**
+   * 多輪 AI 查找與翻譯對話（支援選取文字 + 裁切圖片多模態上下文）
+   */
+  async function chatWithAi(payload, rawSettings, options = {}) {
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('執行環境缺少 fetch 函式');
+    }
+
+    const config = resolveAiConfig(rawSettings);
+    const {
+      selectedText = '',
+      croppedImageDataUrl = '',
+      history = [],
+      userPrompt = ''
+    } = payload || {};
+
+    // OpenAI / 相容 API 路線
+    if (config.provider === 'openai') {
+      if (!config.openaiApiKey) {
+        throw new Error('NO_OPENAI_API_KEY');
+      }
+
+      const messages = [{ role: 'system', content: MOBILE_CHAT_SYSTEM_PROMPT }];
+      const buildFirstUserContent = (promptText) => {
+        const textPart = selectedText
+          ? `【使用者選取的文字】：\n"""\n${selectedText}\n"""\n\n【使用者問題】：\n${promptText}`
+          : promptText;
+        if (croppedImageDataUrl) {
+          return [
+            { type: 'text', text: textPart },
+            { type: 'image_url', image_url: { url: croppedImageDataUrl } }
+          ];
+        }
+        return textPart;
+      };
+
+      if (history.length === 0) {
+        messages.push({ role: 'user', content: buildFirstUserContent(userPrompt) });
+      } else {
+        history.forEach((turn, idx) => {
+          const role = turn.role === 'model' || turn.role === 'assistant' ? 'assistant' : 'user';
+          messages.push({
+            role,
+            content: idx === 0 ? buildFirstUserContent(turn.text) : turn.text
+          });
+        });
+        messages.push({ role: 'user', content: userPrompt });
+      }
+
+      const endpoint = `${config.openaiBaseUrl}/chat/completions`;
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.openaiApiKey}`
+        },
+        body: JSON.stringify({
+          model: config.model,
+          temperature: 0.3,
+          messages
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(await extractApiError(response, 'OpenAI API'));
+      }
+
+      const data = await response.json();
+      const reply = String(data?.choices?.[0]?.message?.content || '').trim() || '（無回應內容）';
+      return { reply };
+    }
+
+    // Google Gemini API 路線
+    if (!config.geminiApiKey) {
+      throw new Error('NO_API_KEY');
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+    const systemInstruction = { parts: [{ text: MOBILE_CHAT_SYSTEM_PROMPT }] };
+    const contents = [];
+
+    const contextParts = [];
+    if (croppedImageDataUrl) {
+      try {
+        const { mimeType, base64Data } = parseDataUrl(croppedImageDataUrl);
+        contextParts.push({ inlineData: { mimeType, data: base64Data } });
+      } catch {
+        // 圖片格式無效時略過圖片上下文
+      }
+    }
+
+    if (history.length === 0) {
+      const fullFirstPrompt = selectedText
+        ? `【使用者選取的文字】：\n"""\n${selectedText}\n"""\n\n【使用者問題】：\n${userPrompt}`
+        : userPrompt;
+      contextParts.push({ text: fullFirstPrompt });
+      contents.push({ role: 'user', parts: contextParts });
+    } else {
+      history.forEach((turn, idx) => {
+        const parts = [];
+        if (idx === 0) {
+          if (contextParts.length > 0) parts.push(...contextParts);
+          const firstText = selectedText
+            ? `【使用者選取的文字】：\n"""\n${selectedText}\n"""\n\n【使用者問題】：\n${turn.text}`
+            : turn.text;
+          parts.push({ text: firstText });
+        } else {
+          parts.push({ text: turn.text });
+        }
+        contents.push({
+          role: turn.role === 'model' || turn.role === 'assistant' ? 'model' : 'user',
+          parts
+        });
+      });
+
+      contents.push({
+        role: 'user',
+        parts: [{ text: userPrompt }]
+      });
+    }
+
+    const generationConfig = { temperature: 0.3 };
+    if (/gemini-2\.5-flash/i.test(config.model)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction,
+        contents,
+        generationConfig
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(await extractApiError(response, 'Gemini API'));
+    }
+
+    const data = await response.json();
+    const reply =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text || '')
+        .join('')
+        .trim() || '（無回應內容）';
+    return { reply };
+  }
+
+  /**
+   * 呼叫 Google Gemini 官方自然語音模型 (gemini-2.5-flash-preview-tts) 合成高品質 WAV 音訊
+   * 嚴禁使用舊式非官方機械 TTS；缺金鑰或失敗時回傳 fallbackToLocal: true 供前端優雅備援
+   */
+  async function synthesizeGeminiSpeech(params, options = {}) {
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    const text = String(params?.text || '').trim();
+    const settings = params?.settings || {};
+    const apiKey = String(params?.geminiApiKey || settings.geminiApiKey || '').trim();
+    const voiceName = String(params?.voiceName || settings.geminiTtsVoice || 'Kore').trim() || 'Kore';
+
+    if (!text) {
+      return { ok: false, error: '沒有可朗讀的文字', fallbackToLocal: true };
+    }
+    if (!apiKey) {
+      return { ok: false, error: 'NO_API_KEY', fallbackToLocal: true };
+    }
+    if (typeof fetchImpl !== 'function') {
+      return { ok: false, error: '執行環境缺少 fetch 函式', fallbackToLocal: true };
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    try {
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `請自然流暢地朗讀以下內容，不要添加額外說明：\n${text}` }]
+            }
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName }
+              }
+            }
+          }
+        })
+      });
+
+      if (!response.ok) {
+        const errMsg = await extractApiError(response, 'Gemini TTS');
+        return { ok: false, error: errMsg, fallbackToLocal: true };
+      }
+
+      const data = await response.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((p) => p?.inlineData?.data);
+      if (!audioPart) {
+        return { ok: false, error: 'Gemini TTS 未回傳音訊資料', fallbackToLocal: true };
+      }
+
+      const mime = String(audioPart.inlineData.mimeType || 'audio/L16;rate=24000');
+      const rateMatch = /rate=(\d+)/i.exec(mime);
+      const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+
+      // 若已是封裝好的 WAV/MP3 直接封裝回傳，否則將原始 24kHz PCM 補上 44-byte RIFF/WAVE 檔頭
+      if (/audio\/(wav|mpeg|mp3|ogg)/i.test(mime)) {
+        const rawBytes = base64ToUint8Array(audioPart.inlineData.data);
+        const dataUrl = `data:${mime};base64,${audioPart.inlineData.data}`;
+        let blobUrl = '';
+        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          blobUrl = URL.createObjectURL(new Blob([rawBytes], { type: mime }));
+        }
+        return { ok: true, wavBytes: rawBytes, blobUrl, dataUrl, voiceUsed: voiceName, mimeType: mime };
+      }
+
+      const { wavBytes, blobUrl, dataUrl } = pcmToWavBlobUrl(audioPart.inlineData.data, sampleRate);
+      return {
+        ok: true,
+        wavBytes,
+        blobUrl,
+        dataUrl,
+        voiceUsed: voiceName,
+        mimeType: 'audio/wav'
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || '網路連線異常', fallbackToLocal: true };
+    }
+  }
+
+  return {
+    DEFAULT_MODEL,
+    DEFAULT_OPENAI_BASE_URL,
+    GEMINI_TTS_MODEL,
+    GEMINI_TTS_VOICES,
+    MOBILE_CHAT_SYSTEM_PROMPT,
+    CROP_OCR_PROMPT,
+    resolveProvider,
+    resolveAiConfig,
+    parseDataUrl,
+    buildFastOcrGenerationConfig,
+    extractApiError,
+    base64ToUint8Array,
+    uint8ArrayToBase64,
+    pcmToWavBytes,
+    pcmToWavBlobUrl,
+    ocrImage,
+    handleCropOCR: ocrImage,
+    chatWithAi,
+    handleAIChat: chatWithAi,
+    synthesizeGeminiSpeech
+  };
+});

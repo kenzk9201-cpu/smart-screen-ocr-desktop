@@ -1141,6 +1141,118 @@ async function testMacPortableBuildConfig() {
 }
 
 // ============================================================================
+// 12. 開機自動啟動與可攜版路徑測試 (loginItemHelper.js)
+// ============================================================================
+async function testLoginItemHelper() {
+  const cat = '開機自動啟動';
+
+  await runTest(cat, 'Windows 可攜版優先使用 PORTABLE_EXECUTABLE_FILE 並帶入 --autostart，絕不寫入 Temp 路徑', () => {
+    const helper = require(path.join(ROOT_DIR, 'src/main/loginItemHelper.js'));
+
+    const fakeTempExec = 'C:\\Users\\demo\\AppData\\Local\\Temp\\3MdCoCR3p6MobAqR9Tk4NF1JV81\\Smart Screen OCR.exe';
+    const realPortableExe = 'D:\\Tools\\Smart Screen OCR-1.0.0-Portable-x64.exe';
+    const ctx = {
+      platform: 'win32',
+      execPath: fakeTempExec,
+      env: { PORTABLE_EXECUTABLE_FILE: `  ${realPortableExe}  ` }
+    };
+
+    const resolved = helper.resolveLoginExecutablePath(ctx);
+    assert.strictEqual(resolved, realPortableExe, 'Windows 可攜版必須解析為真實 PORTABLE_EXECUTABLE_FILE 路徑');
+    assert.ok(!/\\AppData\\Local\\Temp\\/i.test(resolved), '絕不可將 Temp 暫存執行檔路徑寫入開機啟動');
+
+    const settings = helper.buildLoginItemSettings(true, ctx);
+    assert.strictEqual(settings.openAtLogin, true);
+    assert.strictEqual(settings.path, realPortableExe);
+    assert.deepStrictEqual(settings.args, ['--autostart']);
+
+    const disabledSettings = helper.buildLoginItemSettings(false, ctx);
+    assert.strictEqual(disabledSettings.openAtLogin, false);
+    assert.strictEqual(disabledSettings.path, realPortableExe);
+    assert.deepStrictEqual(disabledSettings.args, ['--autostart']);
+
+    const queryOpts = helper.buildLoginItemQueryOptions(ctx);
+    assert.strictEqual(queryOpts.path, realPortableExe);
+    assert.deepStrictEqual(queryOpts.args, ['--autostart']);
+  });
+
+  await runTest(cat, '一般 Windows 安裝版與 macOS 開機啟動設定參數正確', () => {
+    const helper = require(path.join(ROOT_DIR, 'src/main/loginItemHelper.js'));
+
+    // 1. 一般 Windows 安裝版（未設定 PORTABLE_EXECUTABLE_FILE）
+    const winInstalledExe = 'C:\\Program Files\\Smart Screen OCR\\Smart Screen OCR.exe';
+    const winCtx = { platform: 'win32', execPath: winInstalledExe, env: {} };
+    assert.strictEqual(helper.resolveLoginExecutablePath(winCtx), winInstalledExe);
+    const winSettings = helper.buildLoginItemSettings(true, winCtx);
+    assert.strictEqual(winSettings.openAtLogin, true);
+    assert.strictEqual(winSettings.path, winInstalledExe);
+    assert.deepStrictEqual(winSettings.args, ['--autostart']);
+
+    // 2. macOS 平台應帶入 openAsHidden: true
+    const macExec = '/Applications/Smart Screen OCR.app/Contents/MacOS/Smart Screen OCR';
+    const macCtx = { platform: 'darwin', execPath: macExec, env: {} };
+    assert.strictEqual(helper.resolveLoginExecutablePath(macCtx), macExec);
+    const macSettings = helper.buildLoginItemSettings(true, macCtx);
+    assert.strictEqual(macSettings.openAtLogin, true);
+    assert.strictEqual(macSettings.openAsHidden, true, 'macOS 開機自動啟動必須設定 openAsHidden: true');
+  });
+
+  await runTest(cat, 'isSilentAutoStart 正確辨識 --autostart 與 macOS wasOpenedAtLogin', () => {
+    const helper = require(path.join(ROOT_DIR, 'src/main/loginItemHelper.js'));
+
+    assert.strictEqual(
+      helper.isSilentAutoStart({ argv: ['Smart Screen OCR.exe', '--autostart'], platform: 'win32' }),
+      true,
+      '帶 --autostart 參數時應靜默常駐系統匣'
+    );
+    assert.strictEqual(
+      helper.isSilentAutoStart({ argv: ['Smart Screen OCR.exe'], platform: 'win32' }),
+      false,
+      '手動啟動未帶 --autostart 時應正常開啟視窗'
+    );
+    assert.strictEqual(
+      helper.isSilentAutoStart({ argv: ['Smart Screen OCR'], platform: 'darwin', loginItemSettings: { wasOpenedAtLogin: true } }),
+      true,
+      'macOS wasOpenedAtLogin 為 true 時應靜默常駐選單列'
+    );
+    assert.strictEqual(
+      helper.isSilentAutoStart({ argv: ['Smart Screen OCR'], platform: 'darwin', loginItemSettings: { wasOpenedAtLogin: false } }),
+      false,
+      'macOS 手動開啟時應正常顯示視窗'
+    );
+  });
+
+  await runTest(cat, 'isStaleTempPortableRegistryValue 精準辨識舊版暫存登錄檔失效值且不誤判正式路徑', () => {
+    const helper = require(path.join(ROOT_DIR, 'src/main/loginItemHelper.js'));
+
+    // 應判定為失效暫存值
+    assert.strictEqual(
+      helper.isStaleTempPortableRegistryValue('C:\\Users\\kent_lin\\AppData\\Local\\Temp\\3MdCoCR3p6MobAqR9Tk4NF1JV81\\Smart Screen OCR.exe'),
+      true
+    );
+    assert.strictEqual(
+      helper.isStaleTempPortableRegistryValue('"C:\\Users\\kent_lin\\AppData\\Local\\Temp\\abc123\\Smart Screen OCR.exe" --autostart'),
+      true
+    );
+
+    // 正式可攜版、正式安裝版與其他無關程式皆不可誤判
+    assert.strictEqual(
+      helper.isStaleTempPortableRegistryValue('"C:\\Tools\\Smart Screen OCR-1.0.0-Portable-x64.exe" --autostart'),
+      false
+    );
+    assert.strictEqual(
+      helper.isStaleTempPortableRegistryValue('"C:\\Program Files\\Smart Screen OCR\\Smart Screen OCR.exe" --autostart'),
+      false
+    );
+    assert.strictEqual(
+      helper.isStaleTempPortableRegistryValue('"C:\\Users\\kent_lin\\AppData\\Local\\Temp\\other\\tool.exe"'),
+      false
+    );
+    assert.strictEqual(helper.isStaleTempPortableRegistryValue(''), false);
+  });
+}
+
+// ============================================================================
 // 主執行進入點
 // ============================================================================
 async function main() {
@@ -1157,6 +1269,7 @@ async function main() {
   await testPortableMode();
   await testThemeSystem();
   await testMacPortableBuildConfig();
+  await testLoginItemHelper();
 
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;

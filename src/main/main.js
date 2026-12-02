@@ -25,6 +25,18 @@ const { createSettingsStore, DEFAULT_SETTINGS } = require('./settingsStore');
 const { toElectronAccelerator, formatShortcutForDisplay, DEFAULT_SHORTCUT } = require('./shortcutHelper');
 const { handleCropOCR, handleAIChat, parseDataUrl } = require('./aiService');
 const { synthesizeSpeech, getTtsOptions } = require('./ttsService');
+const {
+  buildLoginItemSettings,
+  buildLoginItemQueryOptions,
+  isSilentAutoStart,
+  cleanupStaleWindowsRunEntries
+} = require('./loginItemHelper');
+
+// 明確設定應用程式名稱與 Windows AppUserModelId，避免開機啟動登錄檔名稱顯示為 electron.app.Electron
+app.setName('Smart Screen OCR');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.smartscreenocr.desktop');
+}
 
 // 內建 16x16 藍色漸層降級圖示 (PNG Data URL)，確保外部圖示尚未產生時絕不崩潰
 const FALLBACK_ICON_DATA_URL =
@@ -167,7 +179,8 @@ async function openMacScreenPermissionSettings() {
 
 /**
  * 套用開機自動啟動設定
- * 僅在正式打包環境 (app.isPackaged) 寫入系統登入項目，避免開發測試模式汙染系統開機清單
+ * 僅在正式打包環境 (app.isPackaged) 寫入系統登入項目，避免開發測試模式汙染系統開機清單；
+ * 在 Windows 可攜版環境下會自動採用 PORTABLE_EXECUTABLE_FILE 真實路徑並清理舊版暫存登錄項目。
  * @param {boolean} enabled
  */
 function applyLoginItemSettings(enabled) {
@@ -176,9 +189,20 @@ function applyLoginItemSettings(enabled) {
       return;
     }
     if (process.platform === 'win32' || process.platform === 'darwin') {
-      app.setLoginItemSettings({
-        openAtLogin: Boolean(enabled)
+      const shouldEnable = Boolean(enabled);
+      if (process.platform === 'win32') {
+        // 先安全清理舊版可攜版殘留於 AppData\Local\Temp 的失效登錄項目
+        cleanupStaleWindowsRunEntries({
+          platform: process.platform,
+          alsoRemoveLegacyName: !shouldEnable
+        });
+      }
+      const loginSettings = buildLoginItemSettings(shouldEnable, {
+        platform: process.platform,
+        execPath: process.execPath,
+        env: process.env
       });
+      app.setLoginItemSettings(loginSettings);
     }
   } catch (err) {
     console.warn('[Main] 設定開機自動啟動失敗:', err.message);
@@ -186,13 +210,18 @@ function applyLoginItemSettings(enabled) {
 }
 
 /**
- * 取得開機自動啟動啟用狀態
+ * 取得開機自動啟動啟用狀態（與寫入時使用相同的路徑與啟動參數查詢）
  * @returns {boolean}
  */
 function getLoginItemEnabled() {
   try {
     if (app.isPackaged && (process.platform === 'win32' || process.platform === 'darwin')) {
-      return Boolean(app.getLoginItemSettings().openAtLogin);
+      const queryOptions = buildLoginItemQueryOptions({
+        platform: process.platform,
+        execPath: process.execPath,
+        env: process.env
+      });
+      return Boolean(app.getLoginItemSettings(queryOptions).openAtLogin);
     }
   } catch {
     // 若查詢失敗則回退至本機設定檔記錄值
@@ -870,8 +899,26 @@ app.whenReady().then(() => {
   applyLoginItemSettings(currentSettings.launchAtLogin);
   initTray();
 
-  // 首次啟動或手動開啟時顯示設定儀表板，方便檢視快捷鍵與填寫 API Key
-  openSettingsWindow();
+  // 判斷本次是否為開機自動啟動（帶 --autostart 或 macOS wasOpenedAtLogin）；
+  // 若為開機自動啟動則僅靜默常駐系統匣／選單列，不主動彈出設定視窗
+  let currentLoginInfo = null;
+  try {
+    if (process.platform === 'darwin') {
+      currentLoginInfo = app.getLoginItemSettings();
+    }
+  } catch {
+    currentLoginInfo = null;
+  }
+  const silentAutoStart = isSilentAutoStart({
+    argv: process.argv,
+    platform: process.platform,
+    loginItemSettings: currentLoginInfo
+  });
+
+  if (!silentAutoStart) {
+    // 一般手動開啟時顯示設定儀表板，方便檢視快捷鍵與填寫 API Key
+    openSettingsWindow();
+  }
 
   // macOS 點擊 Dock 圖示時重新顯示設定視窗
   app.on('activate', () => {

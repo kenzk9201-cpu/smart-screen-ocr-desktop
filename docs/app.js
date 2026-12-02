@@ -658,6 +658,81 @@
   }
 
   /**
+   * 將指定框選區域以原始高解析度同步輸出為無損 PNG Blob（供直接寫入系統剪貼簿貼上使用）
+   * 採同步轉換以保留 iOS / iPadOS Safari 在 pointerup / click 手勢中的剪貼簿寫入授權
+   * @param {{ x: number, y: number, w: number, h: number } | null} rectNorm - 正規化框選座標 (0..1)
+   * @returns {Blob | null}
+   */
+  function cropImageToPngBlob(rectNorm) {
+    const img = $('sourceImage');
+    if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+
+    const displayedRect = img.getBoundingClientRect();
+    const scaleX = displayedRect.width > 0 ? img.naturalWidth / displayedRect.width : 1;
+    const scaleY = displayedRect.height > 0 ? img.naturalHeight / displayedRect.height : 1;
+
+    const targetNorm = rectNorm || { x: 0, y: 0, w: 1, h: 1 };
+    const dispLeft = targetNorm.x * displayedRect.width;
+    const dispTop = targetNorm.y * displayedRect.height;
+    const dispW = targetNorm.w * displayedRect.width;
+    const dispH = targetNorm.h * displayedRect.height;
+
+    const sx = Math.max(0, Math.min(img.naturalWidth - 1, Math.round(dispLeft * scaleX)));
+    const sy = Math.max(0, Math.min(img.naturalHeight - 1, Math.round(dispTop * scaleY)));
+    const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.round(dispW * scaleX)));
+    const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.round(dispH * scaleY)));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d', { colorSpace: 'srgb', alpha: false });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, sw, sh);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    try {
+      const pngDataUrl = canvas.toDataURL('image/png');
+      const { base64Data } = window.SmartOcrAiClient.parseDataUrl(pngDataUrl);
+      const bytes = window.SmartOcrAiClient.base64ToUint8Array(base64Data);
+      return new Blob([bytes], { type: 'image/png' });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 將框選區域圖片同步寫入系統剪貼簿（方便直接切換至其他 App 貼上圖片）
+   * @param {{ x: number, y: number, w: number, h: number } | null} rectNorm - 正規化框選座標 (0..1)
+   * @returns {Promise<{ ok: boolean, error?: string }>}
+   */
+  function copyCroppedRegionToClipboard(rectNorm) {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.write !== 'function' ||
+      typeof ClipboardItem === 'undefined'
+    ) {
+      return Promise.resolve({ ok: false, error: 'UNSUPPORTED' });
+    }
+
+    const pngBlob = cropImageToPngBlob(rectNorm);
+    if (!pngBlob) {
+      return Promise.resolve({ ok: false, error: 'EMPTY_IMAGE' });
+    }
+
+    try {
+      // 於手勢事件同步階段呼叫 clipboard.write，符合 Safari / Chrome 安全規範
+      const clipboardItem = new ClipboardItem({ 'image/png': pngBlob });
+      return navigator.clipboard
+        .write([clipboardItem])
+        .then(() => ({ ok: true }))
+        .catch((err) => ({ ok: false, error: err?.name || err?.message || String(err) }));
+    } catch (err) {
+      return Promise.resolve({ ok: false, error: err?.name || err?.message || String(err) });
+    }
+  }
+
+  /**
    * 另存裁切圖（iPhone / iPad 優先呼叫原生 navigator.share 方便一鍵存入「照片」相簿，不支援時降級下載）
    */
   async function saveOrShareCroppedImage() {
@@ -810,6 +885,13 @@
         renderSelectionBox();
         return;
       }
+
+      // 於 pointerup 同步手勢內立即將圈選圖片寫入系統剪貼簿（涵蓋新建框選、移動與四角微調）
+      copyCroppedRegionToClipboard(cropRectNorm).then((clipRes) => {
+        if (clipRes && clipRes.ok) {
+          showToast('📋 已將圈選圖片存入剪貼簿，可直接貼上！');
+        }
+      });
 
       $('stageGuideHint').textContent = '可拖曳四角把手微調範圍，或點擊「✨ 辨識框選區域」';
 

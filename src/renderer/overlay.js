@@ -36,6 +36,8 @@
   let currentCroppedBounds = null;
   let chatHistory = [];
   let activeCropReqId = 0;
+  let activeSelectionId = 0;
+  let pendingClipboardCopyPromise = null;
   let toastTimer = null;
 
   // 自然語音播放與合成請求控制狀態
@@ -140,11 +142,21 @@
   }
 
   /**
-   * 關閉覆蓋層：立即停止語音朗讀並通知主程序關閉覆蓋視窗
+   * 關閉覆蓋層：立即停止語音朗讀，若圖片寫入剪貼簿仍在進行中則短暫等待完成後再關閉視窗
    */
-  function closeCaptureOverlay() {
+  async function closeCaptureOverlay() {
     stopSpeaking();
     activeCropReqId++;
+    if (pendingClipboardCopyPromise) {
+      try {
+        await Promise.race([
+          pendingClipboardCopyPromise,
+          new Promise((resolve) => setTimeout(resolve, 600))
+        ]);
+      } catch {
+        // 忽略剪貼簿寫入例外，確保覆蓋層仍可順利關閉
+      }
+    }
     if (window.smartOcrApi && typeof window.smartOcrApi.closeOverlay === 'function') {
       window.smartOcrApi.closeOverlay();
     }
@@ -202,6 +214,60 @@
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
+  }
+
+  /**
+   * 將圖片 Data URL 寫入系統剪貼簿（優先使用 Electron 主程序原生剪貼簿 API，失敗時降級至瀏覽器 Clipboard API）
+   * @param {string} imageDataUrl - PNG 或 JPEG 格式的圖片 Data URL
+   * @returns {Promise<{ ok: boolean, error?: string }>}
+   */
+  async function copyImageToClipboard(imageDataUrl) {
+    if (!imageDataUrl) {
+      return { ok: false, error: '缺少圖片資料' };
+    }
+    if (window.smartOcrApi && typeof window.smartOcrApi.copyImage === 'function') {
+      try {
+        const res = await window.smartOcrApi.copyImage(imageDataUrl);
+        if (res && res.ok) {
+          return { ok: true };
+        }
+      } catch {
+        // 降級改用瀏覽器 ClipboardItem API
+      }
+    }
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.write === 'function' &&
+      typeof ClipboardItem === 'function'
+    ) {
+      try {
+        const response = await fetch(imageDataUrl);
+        const blob = await response.blob();
+        const pngBlob = blob.type === 'image/png'
+          ? blob
+          : await new Promise((resolve) => {
+              const img = new Image();
+              img.onload = () => {
+                const c = document.createElement('canvas');
+                c.width = img.naturalWidth;
+                c.height = img.naturalHeight;
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                c.toBlob((b) => resolve(b), 'image/png');
+              };
+              img.onerror = () => resolve(null);
+              img.src = imageDataUrl;
+            });
+        if (pngBlob) {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+          return { ok: true };
+        }
+      } catch (err) {
+        return { ok: false, error: err.message || String(err) };
+      }
+    }
+    return { ok: false, error: '剪貼簿圖片寫入失敗' };
   }
 
   /**
@@ -810,6 +876,47 @@
   }
 
   /**
+   * 將凍結截圖的指定框選區域以原始 High-DPI 解析度與無色偏 PNG 裁切（供自動寫入系統剪貼簿貼上使用）
+   * @param {number} left - 框選區域左座標 (CSS px)
+   * @param {number} top - 框選區域上座標 (CSS px)
+   * @param {number} width - 框選區域寬度 (CSS px)
+   * @param {number} height - 框選區域高度 (CSS px)
+   * @returns {Promise<string|null>} 無損 PNG Data URL，失敗時回傳 null
+   */
+  async function cropScreenshotForClipboard(left, top, width, height) {
+    if (!currentScreenshotUrl) {
+      return null;
+    }
+    let decoded = null;
+    try {
+      decoded = await decodeScreenshotRaw(currentScreenshotUrl);
+      const { sx, sy, sw, sh } = computeHighDpiCropRect(
+        decoded.width,
+        decoded.height,
+        left,
+        top,
+        width,
+        height
+      );
+
+      const canvas = document.createElement('canvas');
+      canvas.width = sw;
+      canvas.height = sh;
+      const ctx = canvas.getContext('2d', { colorSpace: 'srgb', alpha: false });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, sw, sh);
+      ctx.drawImage(decoded.source, sx, sy, sw, sh, 0, 0, sw, sh);
+      return canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      if (decoded && typeof decoded.cleanup === 'function') {
+        decoded.cleanup();
+      }
+    }
+  }
+
+  /**
    * 將框選區域以原始高畫質無色偏像素另存為 JPG（呼叫系統原生另存新檔對話框）
    */
   async function saveCroppedRegionAsImage() {
@@ -1054,6 +1161,7 @@
     canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       stopSpeaking();
+      activeSelectionId++;
       isDragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -1099,10 +1207,48 @@
         return;
       }
 
+      const selectionId = ++activeSelectionId;
       positionResultCardNearBox(left, top, width, height);
 
       currentCroppedBounds = { left, top, width, height };
+
+      // 圈選放開後立即裁切原始高畫質 PNG 並寫入系統剪貼簿，方便直接至其他軟體貼上圖片
+      const clipboardTask = (async () => {
+        const pngDataUrl = await cropScreenshotForClipboard(left, top, width, height);
+        if (selectionId !== activeSelectionId) {
+          return { ok: false, skipped: true };
+        }
+        if (!pngDataUrl) {
+          return { ok: false };
+        }
+        const copyRes = await copyImageToClipboard(pngDataUrl);
+        if (copyRes && copyRes.ok && selectionId === activeSelectionId) {
+          showToast('📋 已將圈選圖片存入剪貼簿，可直接貼上！');
+        }
+        return copyRes;
+      })();
+
+      const trackedTask = clipboardTask.finally(() => {
+        if (pendingClipboardCopyPromise === trackedTask) {
+          pendingClipboardCopyPromise = null;
+        }
+      });
+      pendingClipboardCopyPromise = trackedTask;
+
       currentCroppedDataUrl = await cropScreenshotRegion(left, top, width, height);
+      if (selectionId !== activeSelectionId) {
+        return;
+      }
+
+      // 若高畫質 PNG 裁切失敗但 OCR 裁切成功，改以 OCR 裁切圖補寫入系統剪貼簿
+      const clipRes = await clipboardTask;
+      if ((!clipRes || (!clipRes.ok && !clipRes.skipped)) && currentCroppedDataUrl && selectionId === activeSelectionId) {
+        const fallbackRes = await copyImageToClipboard(currentCroppedDataUrl);
+        if (fallbackRes && fallbackRes.ok && selectionId === activeSelectionId) {
+          showToast('📋 已將圈選圖片存入剪貼簿，可直接貼上！');
+        }
+      }
+
       if (currentCroppedDataUrl) {
         await performRegionOCR(currentCroppedDataUrl);
       } else {
@@ -1241,6 +1387,8 @@
   function initOverlayState(payload) {
     stopSpeaking();
     activeCropReqId++;
+    activeSelectionId++;
+    pendingClipboardCopyPromise = null;
     currentRecognizedText = '';
     currentCroppedDataUrl = null;
     currentCroppedBounds = null;

@@ -488,6 +488,7 @@ async function testIpcContracts() {
       'ocrCrop',
       'aiChat',
       'copyText',
+      'copyImage',
       'saveImage',
       'openSettingsWindow',
       'synthesizeSpeech',
@@ -542,6 +543,28 @@ async function testIpcContracts() {
         assert.ok(defRegex.test(preloadCode), `${path.basename(file)} 呼叫了未定義的 smartOcrApi.${fnName}()`);
       }
     }
+  });
+
+  await runTest(cat, '圈選區域自動將高畫質截圖寫入系統剪貼簿 (native:copy-image 完整串接)', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'src/main/main.js'), 'utf8');
+    const preloadCode = fs.readFileSync(path.join(ROOT_DIR, 'src/preload/preload.js'), 'utf8');
+    const overlayCode = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer/overlay.js'), 'utf8');
+
+    assert.ok(
+      /copyImage\s*:\s*\([^)]*\)\s*=>\s*ipcRenderer\.invoke\(\s*['"]native:copy-image['"]/.test(preloadCode),
+      'preload.js 必須將 copyImage 對應至 native:copy-image'
+    );
+    assert.ok(
+      /ipcMain\.handle\(\s*['"]native:copy-image['"][\s\S]*?nativeImage\.createFromBuffer[\s\S]*?clipboard\.writeImage/.test(mainCode),
+      'main.js 必須在 native:copy-image 中使用 nativeImage.createFromBuffer 與 clipboard.writeImage 寫入系統剪貼簿'
+    );
+    assert.ok(
+      overlayCode.includes('cropScreenshotForClipboard') && overlayCode.includes('copyImageToClipboard'),
+      'overlay.js 必須實作 cropScreenshotForClipboard 與 copyImageToClipboard'
+    );
+    const clipIdx = overlayCode.indexOf('cropScreenshotForClipboard(left, top, width, height)');
+    const ocrIdx = overlayCode.indexOf('await performRegionOCR(currentCroppedDataUrl)');
+    assert.ok(clipIdx > 0 && ocrIdx > 0 && clipIdx < ocrIdx, 'overlay.js 必須於框選放開時即啟動圖片複製至剪貼簿（早於或並行於 OCR）');
   });
 }
 

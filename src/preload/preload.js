@@ -68,6 +68,9 @@ contextBridge.exposeInMainWorld('smartOcrApi', {
   // 將文字寫入系統剪貼簿
   copyText: (text) => ipcRenderer.invoke('native:copy-text', text),
 
+  // 將裁切圖片寫入系統剪貼簿（可直接於其他軟體貼上）
+  copyImage: (imageDataUrl) => ipcRenderer.invoke('native:copy-image', imageDataUrl),
+
   // 透過系統原生儲存對話框另存裁切圖片至本機磁碟
   saveImage: (payload) => ipcRenderer.invoke('native:save-image', payload),
 

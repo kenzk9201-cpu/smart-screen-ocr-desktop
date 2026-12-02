@@ -782,6 +782,25 @@ function registerIpcHandlers() {
     }
   });
 
+  // 將裁切圖片寫入系統剪貼簿（支援直接於其他軟體貼上圖片）
+  ipcMain.handle('native:copy-image', async (_event, imageDataUrl) => {
+    try {
+      if (typeof imageDataUrl !== 'string' || !imageDataUrl.trim()) {
+        return { ok: false, error: '缺少有效的圖片資料' };
+      }
+      const { base64Data } = parseDataUrl(imageDataUrl);
+      const imageBuffer = Buffer.from(base64Data, 'base64');
+      const image = nativeImage.createFromBuffer(imageBuffer);
+      if (!image || image.isEmpty()) {
+        return { ok: false, error: '無法解析圖片內容' };
+      }
+      clipboard.writeImage(image);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
+
   // 另存裁切圖片至本機磁碟（顯示系統原生儲存對話框）
   ipcMain.handle('native:save-image', async (event, payload) => {
     const { dataUrl, defaultFileName } = payload || {};

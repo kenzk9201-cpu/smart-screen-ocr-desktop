@@ -611,6 +611,17 @@ async function testIntegrationAndCompliance() {
     assert.ok(!bannedTtsUrl.test(appJs) && !bannedTtsUrl.test(aiJs), '嚴禁出現任何外部機械式 TTS 網址');
   });
 
+  await runTest(cat, 'docs/app.js 框選放開當下同步將無損 PNG 裁切圖片寫入系統剪貼簿', () => {
+    const appJs = fs.readFileSync(path.join(DOCS_DIR, 'app.js'), 'utf8');
+    assert.ok(appJs.includes('cropImageToPngBlob'), 'docs/app.js 必須實作 cropImageToPngBlob');
+    assert.ok(appJs.includes('copyCroppedRegionToClipboard'), 'docs/app.js 必須實作 copyCroppedRegionToClipboard');
+    assert.ok(/new\s+ClipboardItem\s*\(\s*\{\s*['"]image\/png['"]/.test(appJs), '必須使用 ClipboardItem 寫入 image/png 至系統剪貼簿');
+    const finishIdx = appJs.indexOf('const finishDrag = async');
+    const clipCallIdx = appJs.indexOf('copyCroppedRegionToClipboard(cropRectNorm)', finishIdx);
+    const ocrCallIdx = appJs.indexOf('await triggerCropOcr(false)', finishIdx);
+    assert.ok(finishIdx > 0 && clipCallIdx > finishIdx && ocrCallIdx > clipCallIdx, 'finishDrag 必須在 await triggerCropOcr 前同步呼叫 copyCroppedRegionToClipboard 以保留 Safari 手勢授權');
+  });
+
   await runTest(cat, 'docs/app.css 符合設計底線（CSS 變數、overflow-x: clip、prefers-reduced-motion、無 transition: all）', () => {
     const css = fs.readFileSync(path.join(DOCS_DIR, 'app.css'), 'utf8');
     assert.ok(/var\(--[a-z0-9-]+/i.test(css), 'docs/app.css 必須使用 CSS 變數');

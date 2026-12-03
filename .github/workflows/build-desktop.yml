@@ -34,11 +34,11 @@ jobs:
     steps:
       # 步驟 1：檢出原始碼
       - name: 檢出專案原始碼
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 步驟 2：安裝 Node.js 22 LTS 執行環境
       - name: 設定 Node.js 環境
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -73,7 +73,7 @@ jobs:
 
       # 步驟 6：上傳 Windows 建置成品至 GitHub Actions Artifacts
       - name: 上傳 Windows 打包成品
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smart-screen-ocr-windows-x64
           path: |
@@ -90,11 +90,11 @@ jobs:
     steps:
       # 步驟 1：檢出原始碼
       - name: 檢出專案原始碼
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 步驟 2：安裝 Node.js 22 LTS 執行環境
       - name: 設定 Node.js 環境
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -126,7 +126,7 @@ jobs:
 
       # 步驟 6：立即上傳 macOS 行動免安裝版成品，確保使用者第一時間可下載隨身版
       - name: 上傳 macOS 行動免安裝版 (Portable)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Smart-Screen-OCR-macOS-Portable
           path: dist/Smart-Screen-OCR-macOS-*-Portable.zip
@@ -191,7 +191,7 @@ jobs:
 
       # 步驟 8：上傳 macOS 標準安裝檔成品至 GitHub Actions Artifacts
       - name: 上傳 macOS 標準安裝檔 (.dmg / .zip)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smart-screen-ocr-macos-arm64-x64
           path: |

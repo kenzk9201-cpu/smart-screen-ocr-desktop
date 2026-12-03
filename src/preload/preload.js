@@ -53,8 +53,11 @@ contextBridge.exposeInMainWorld('smartOcrApi', {
   // 監聽設定更新廣播事件（同步設定視窗與覆蓋層狀態）
   onSettingsUpdated: (cb) => createEventSubscriber('settings:updated', cb),
 
-  // 呼叫 AI 服務進行局部裁切圖片 OCR 文字辨識
-  ocrCrop: (imageDataUrl) => ipcRenderer.invoke('ai:ocr-crop', imageDataUrl),
+  // 呼叫 AI 服務進行局部裁切圖片 OCR 文字辨識（支援字串或 { imageDataUrl, requestId }）
+  ocrCrop: (payload) => ipcRenderer.invoke('ai:ocr-crop', payload),
+
+  // 監聽 OCR 即時串流文字增量事件（逐字更新辨識結果）
+  onOcrStreamChunk: (cb) => createEventSubscriber('ai:ocr-chunk', cb),
 
   // 呼叫 AI 服務進行多輪上下文智慧對話
   aiChat: (payload) => ipcRenderer.invoke('ai:chat', payload),

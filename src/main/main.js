@@ -23,7 +23,7 @@ const {
 
 const { createSettingsStore, DEFAULT_SETTINGS } = require('./settingsStore');
 const { toElectronAccelerator, formatShortcutForDisplay, DEFAULT_SHORTCUT } = require('./shortcutHelper');
-const { handleCropOCR, handleAIChat, parseDataUrl } = require('./aiService');
+const { handleCropOCR, handleAIChat, parseDataUrl, preconnectAiEndpoint } = require('./aiService');
 const { synthesizeSpeech, getTtsOptions } = require('./ttsService');
 const {
   buildLoginItemSettings,
@@ -53,6 +53,7 @@ let settingsWindow = null;
 let overlayWindow = null;
 let isQuitting = false;
 let isCapturing = false;
+let activeOcrAbortController = null;
 let activeRegisteredShortcut = '';
 let activeRegisteredAccelerator = '';
 let lastShortcutError = '';
@@ -464,6 +465,14 @@ function openSettingsWindow() {
  * 安全關閉並清理目前的截圖覆蓋層視窗
  */
 function closeOverlayWindow() {
+  if (activeOcrAbortController) {
+    try {
+      activeOcrAbortController.abort();
+    } catch {
+      // 忽略中止例外
+    }
+    activeOcrAbortController = null;
+  }
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     try {
       overlayWindow.destroy();
@@ -495,6 +504,9 @@ async function captureAndShowOverlay() {
     return { ok: false, error: '截圖流程正在進行中' };
   }
   isCapturing = true;
+
+  // 背景預熱 AI 端點 DNS/TLS Keep-Alive 連線，讓使用者完成框選時省去握手延遲
+  preconnectAiEndpoint(currentSettings);
 
   try {
     // 1. macOS 螢幕錄製權限預先檢查
@@ -734,13 +746,41 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  // 執行局部裁切圖片 OCR 文字辨識
-  ipcMain.handle('ai:ocr-crop', async (_event, imageDataUrl) => {
+  // 執行局部裁切圖片 OCR 文字辨識（支援 SSE 即時串流回傳與取消前一次請求）
+  ipcMain.handle('ai:ocr-crop', async (event, payload) => {
+    const isObjPayload = payload && typeof payload === 'object';
+    const imageDataUrl = isObjPayload ? payload.imageDataUrl : payload;
+    const requestId = isObjPayload ? payload.requestId : null;
+
+    if (activeOcrAbortController) {
+      try {
+        activeOcrAbortController.abort();
+      } catch {
+        // 忽略前次中止例外
+      }
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeOcrAbortController = controller;
+
     try {
-      const data = await handleCropOCR(imageDataUrl, currentSettings);
+      const data = await handleCropOCR(imageDataUrl, currentSettings, {
+        signal: controller ? controller.signal : undefined,
+        onChunk: (text, delta) => {
+          if (event && event.sender && !event.sender.isDestroyed()) {
+            event.sender.send('ai:ocr-chunk', { requestId, text, delta });
+          }
+        }
+      });
       return { ok: true, data };
     } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return { ok: false, aborted: true, error: 'OCR_ABORTED' };
+      }
       return { ok: false, error: err.message || String(err) };
+    } finally {
+      if (activeOcrAbortController === controller) {
+        activeOcrAbortController = null;
+      }
     }
   });
 

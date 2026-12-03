@@ -461,6 +461,91 @@ async function testAiService() {
     assert.strictEqual(openaiPayload.messages[0].role, 'system');
     assert.strictEqual(openaiPayload.messages[2].role, 'assistant', 'model 角色應對應轉換為 assistant');
   });
+
+  await runTest(cat, 'OCR SSE 串流加速 (Gemini streamGenerateContent & OpenAI stream: true) 逐字回傳與連線預熱正確', async () => {
+    const ai = require(path.join(ROOT_DIR, 'src/main/aiService.js'));
+
+    // 建立模擬 ReadableStream 輸出 SSE 資料片段
+    function makeSseResponse(lines) {
+      const encoder = new TextEncoder();
+      const chunks = lines.map((l) => encoder.encode(l));
+      let idx = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (idx >= chunks.length) return { done: true, value: undefined };
+                return { done: false, value: chunks[idx++] };
+              }
+            };
+          }
+        }
+      };
+    }
+
+    // 1. Gemini SSE 串流測試
+    let geminiUrl = '';
+    const geminiProgress = [];
+    const gStreamRes = await ai.handleCropOCR(
+      sampleImg,
+      { geminiApiKey: 'AIza-Stream', geminiModel: 'gemini-2.5-flash-lite' },
+      {
+        fetchImpl: async (url) => {
+          geminiUrl = url;
+          return makeSseResponse([
+            'data: {"candidates":[{"content":{"parts":[{"text":"極速"}]}}]}\n\n',
+            'data: {"candidates":[{"content":{"parts":[{"text":"串流 OCR"}]}}]}\n\n'
+          ]);
+        },
+        onChunk: (acc) => geminiProgress.push(acc)
+      }
+    );
+    assert.ok(geminiUrl.includes('streamGenerateContent?alt=sse'), `Gemini 串流端點錯誤: ${geminiUrl}`);
+    assert.deepStrictEqual(geminiProgress, ['極速', '極速串流 OCR']);
+    assert.strictEqual(gStreamRes.text, '極速串流 OCR');
+
+    // 2. OpenAI SSE 串流測試
+    let openAiBody = null;
+    const openAiProgress = [];
+    const oStreamRes = await ai.handleCropOCR(
+      sampleImg,
+      { openaiApiKey: 'sk-Stream', openaiBaseUrl: 'https://api.openai.com/v1', geminiModel: 'gpt-4o-mini' },
+      {
+        fetchImpl: async (_url, opts) => {
+          openAiBody = JSON.parse(opts.body);
+          return makeSseResponse([
+            'data: {"choices":[{"delta":{"content":"Fast "}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"OCR"}}]}\n\n',
+            'data: [DONE]\n\n'
+          ]);
+        },
+        onChunk: (acc) => openAiProgress.push(acc)
+      }
+    );
+    assert.strictEqual(openAiBody.stream, true, 'OpenAI 串流模式必須帶入 stream: true');
+    assert.deepStrictEqual(openAiProgress, ['Fast ', 'Fast OCR']);
+    assert.strictEqual(oStreamRes.text, 'Fast OCR');
+
+    // 3. 連線預熱 preconnectAiEndpoint 驗證
+    let preconnectUrl = '';
+    let preconnectMethod = '';
+    await ai.preconnectAiEndpoint(
+      { geminiModel: 'gemini-2.5-flash-lite' },
+      {
+        fetchImpl: async (url, opts) => {
+          preconnectUrl = url;
+          preconnectMethod = opts.method;
+          return { ok: true, status: 200 };
+        }
+      }
+    );
+    assert.strictEqual(preconnectUrl, 'https://generativelanguage.googleapis.com');
+    assert.strictEqual(preconnectMethod, 'HEAD');
+  });
 }
 
 // ============================================================================
@@ -486,6 +571,7 @@ async function testIpcContracts() {
       'onOverlayInit',
       'onSettingsUpdated',
       'ocrCrop',
+      'onOcrStreamChunk',
       'aiChat',
       'copyText',
       'copyImage',

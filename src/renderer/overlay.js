@@ -833,42 +833,60 @@
   }
 
   /**
-   * 將凍結截圖的指定框選區域裁切並壓縮為高品質 JPEG Data URL（供 AI OCR 辨識使用）
+   * 將凍結截圖的指定框選區域裁切並最佳化壓縮為 JPEG Data URL（供 AI OCR 極速辨識使用）
+   * 優先複用畫面已解碼之 #screenshotImg，省去重複解碼整張全螢幕 PNG 的延遲，並縮放至 1024px/Q0.80 降低 Vision Token 與上傳耗時
    */
   function cropScreenshotRegion(left, top, width, height) {
-    return new Promise((resolve) => {
-      if (!currentScreenshotUrl) {
-        resolve(null);
-        return;
+    const renderFromImg = (img) => {
+      const scaleX = img.naturalWidth / Math.max(1, window.innerWidth);
+      const scaleY = img.naturalHeight / Math.max(1, window.innerHeight);
+
+      const sx = Math.max(0, Math.min(img.naturalWidth - 1, Math.round(left * scaleX)));
+      const sy = Math.max(0, Math.min(img.naturalHeight - 1, Math.round(top * scaleY)));
+      const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.round(width * scaleX)));
+      const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.round(height * scaleY)));
+
+      const maxDim = 1024;
+      let outW = sw;
+      let outH = sh;
+      if (outW > maxDim || outH > maxDim) {
+        const ratio = Math.min(maxDim / outW, maxDim / outH);
+        outW = Math.max(1, Math.round(outW * ratio));
+        outH = Math.max(1, Math.round(outH * ratio));
       }
 
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d', { colorSpace: 'srgb', alpha: false });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+      return canvas.toDataURL('image/jpeg', 0.8);
+    };
+
+    if (!currentScreenshotUrl) {
+      return Promise.resolve(null);
+    }
+
+    // 直接複用畫面已解碼完成的截圖元素，避免每次框選都重新解碼整張全螢幕高解析圖片
+    const domImg = $('screenshotImg');
+    if (domImg && domImg.complete && domImg.naturalWidth > 0 && domImg.src === currentScreenshotUrl) {
+      try {
+        return Promise.resolve(renderFromImg(domImg));
+      } catch {
+        // 異常時降級改用獨立 Image 物件
+      }
+    }
+
+    return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
-        const scaleX = img.naturalWidth / Math.max(1, window.innerWidth);
-        const scaleY = img.naturalHeight / Math.max(1, window.innerHeight);
-
-        const sx = Math.max(0, Math.min(img.naturalWidth - 1, Math.round(left * scaleX)));
-        const sy = Math.max(0, Math.min(img.naturalHeight - 1, Math.round(top * scaleY)));
-        const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.round(width * scaleX)));
-        const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.round(height * scaleY)));
-
-        const maxDim = 1600;
-        let outW = sw;
-        let outH = sh;
-        if (outW > maxDim || outH > maxDim) {
-          const ratio = Math.min(maxDim / outW, maxDim / outH);
-          outW = Math.max(1, Math.round(outW * ratio));
-          outH = Math.max(1, Math.round(outH * ratio));
+        try {
+          resolve(renderFromImg(img));
+        } catch {
+          resolve(null);
         }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = outW;
-        canvas.height = outH;
-        const ctx = canvas.getContext('2d', { colorSpace: 'srgb', alpha: false });
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, outW, outH);
-        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
-        resolve(canvas.toDataURL('image/jpeg', 0.9));
       };
       img.onerror = () => resolve(null);
       img.src = currentScreenshotUrl;
@@ -1008,9 +1026,16 @@
     }
 
     try {
-      const res = await window.smartOcrApi.ocrCrop(croppedDataUrl);
+      const res = await window.smartOcrApi.ocrCrop({
+        imageDataUrl: croppedDataUrl,
+        requestId: reqId
+      });
       if (reqId !== activeCropReqId) return;
       marquee.classList.remove('scanning');
+
+      if (res && res.aborted) {
+        return;
+      }
 
       if (!res || !res.ok) {
         const errMsg = res?.error || '未知錯誤';
@@ -1212,16 +1237,24 @@
 
       currentCroppedBounds = { left, top, width, height };
 
-      // 圈選放開後立即裁切原始高畫質 PNG 並寫入系統剪貼簿，方便直接至其他軟體貼上圖片
+      // 先以已解碼截圖快速產出 OCR 專用輕量圖（~2ms），隨即與高畫質剪貼簿寫入真正並行執行，不互相阻塞
+      const ocrDataUrl = await cropScreenshotRegion(left, top, width, height);
+      if (selectionId !== activeSelectionId) {
+        return;
+      }
+      currentCroppedDataUrl = ocrDataUrl;
+
+      // 背景並行裁切原始 High-DPI 無損 PNG 並寫入系統剪貼簿（失敗時自動降級使用 OCR 裁切圖）
       const clipboardTask = (async () => {
         const pngDataUrl = await cropScreenshotForClipboard(left, top, width, height);
         if (selectionId !== activeSelectionId) {
           return { ok: false, skipped: true };
         }
-        if (!pngDataUrl) {
+        const targetDataUrl = pngDataUrl || ocrDataUrl;
+        if (!targetDataUrl) {
           return { ok: false };
         }
-        const copyRes = await copyImageToClipboard(pngDataUrl);
+        const copyRes = await copyImageToClipboard(targetDataUrl);
         if (copyRes && copyRes.ok && selectionId === activeSelectionId) {
           showToast('📋 已將圈選圖片存入剪貼簿，可直接貼上！');
         }
@@ -1235,20 +1268,7 @@
       });
       pendingClipboardCopyPromise = trackedTask;
 
-      currentCroppedDataUrl = await cropScreenshotRegion(left, top, width, height);
-      if (selectionId !== activeSelectionId) {
-        return;
-      }
-
-      // 若高畫質 PNG 裁切失敗但 OCR 裁切成功，改以 OCR 裁切圖補寫入系統剪貼簿
-      const clipRes = await clipboardTask;
-      if ((!clipRes || (!clipRes.ok && !clipRes.skipped)) && currentCroppedDataUrl && selectionId === activeSelectionId) {
-        const fallbackRes = await copyImageToClipboard(currentCroppedDataUrl);
-        if (fallbackRes && fallbackRes.ok && selectionId === activeSelectionId) {
-          showToast('📋 已將圈選圖片存入剪貼簿，可直接貼上！');
-        }
-      }
-
+      // 立即送出 OCR 串流請求，不再等待剪貼簿 PNG 編碼或 IPC 完成
       if (currentCroppedDataUrl) {
         await performRegionOCR(currentCroppedDataUrl);
       } else {
@@ -1784,6 +1804,18 @@
       if (typeof window.smartOcrApi.onSettingsUpdated === 'function') {
         window.smartOcrApi.onSettingsUpdated((updatedSettings) => {
           applySettingsToOverlay(updatedSettings);
+        });
+      }
+      if (typeof window.smartOcrApi.onOcrStreamChunk === 'function') {
+        window.smartOcrApi.onOcrStreamChunk((payload) => {
+          if (!payload || payload.requestId !== activeCropReqId) return;
+          const partial = String(payload.text || '');
+          if (!partial) return;
+          currentRecognizedText = partial;
+          const textarea = $('ocrResultTextarea');
+          const title = $('ocrCardTitle');
+          if (textarea) textarea.value = partial;
+          if (title) title.textContent = '⚡ 正在即時接收辨識文字...';
         });
       }
       if (typeof window.smartOcrApi.getSettings === 'function') {

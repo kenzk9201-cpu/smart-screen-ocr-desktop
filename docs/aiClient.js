@@ -32,9 +32,8 @@
 使用者從 iPhone 或 iPad 截圖／照片中框選並擷取了一段文字（或區域圖片）向你提問。
 請預設使用繁體中文回答（除非使用者要求其他語言），回答請清晰、有條理、適合手機閱讀。`;
 
-  // 局部框選 OCR 專用提示詞
-  const CROP_OCR_PROMPT = `請精準辨識並擷取這張圖片中的所有文字。
-直接輸出辨識出的文字內容（保留原本的換行與段落結構），不要加上任何開場白、引號或解釋。若圖片中完全沒有文字，請簡短描述圖案內容。`;
+  // 局部框選 OCR 專用精簡提示詞（減少輸入 Token 以加速推論）
+  const CROP_OCR_PROMPT = `請精準擷取圖片中的所有文字，保留原始換行與段落，直接輸出文字，勿加開場白、引號或說明；若無文字請簡短描述圖案。`;
 
   /**
    * 判斷指定模型所屬的 API 供應商 ('gemini' | 'openai')
@@ -85,14 +84,78 @@
   }
 
   /**
-   * 建立針對 Gemini 2.5 Flash 最佳化的 GenerationConfig（關閉思考預算以大幅加速 OCR）
+   * 建立針對極速 OCR 最佳化的 GenerationConfig（temperature: 0，Gemini 2.5 Flash 關閉思考預算）
    */
   function buildFastOcrGenerationConfig(model) {
-    const config = { temperature: 0.1 };
+    const config = { temperature: 0 };
     if (/gemini-2\.5-flash/i.test(model || '')) {
       config.thinkingConfig = { thinkingBudget: 0 };
     }
     return config;
+  }
+
+  /**
+   * 逐段解析 SSE (Server-Sent Events) 回應串流並即時回報文字增量
+   * 若端點未回傳串流則優雅降級為單次 JSON 解析
+   */
+  async function readSseTextStream(response, extractDelta, onChunk) {
+    const contentType =
+      response.headers && typeof response.headers.get === 'function'
+        ? String(response.headers.get('content-type') || '').toLowerCase()
+        : '';
+
+    if (!response.body || typeof response.body.getReader !== 'function' || contentType.includes('application/json')) {
+      const data = await response.json();
+      const full = String(extractDelta(data) || '').trim();
+      if (full && typeof onChunk === 'function') {
+        onChunk(full, full);
+      }
+      return full;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulated = '';
+
+    const processLine = (rawLine) => {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payload);
+        const delta = extractDelta(parsed);
+        if (delta) {
+          accumulated += delta;
+          if (typeof onChunk === 'function') {
+            onChunk(accumulated, delta);
+          }
+        }
+      } catch {
+        // 略過非 JSON 的 SSE 資料行
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) {
+        processLine(line);
+      }
+    }
+
+    return accumulated.trim();
   }
 
   /**
@@ -213,7 +276,7 @@
   }
 
   /**
-   * 執行圖片 OCR 文字辨識（支援 Gemini 2.5/4.0/3.8-flash-lite 與 OpenAI 相容端點）
+   * 執行圖片 OCR 文字辨識（支援 Gemini 2.5/4.0/3.8-flash-lite 與 OpenAI 相容端點；傳入 options.onChunk 時啟用 SSE 即時串流）
    */
   async function ocrImage(imageDataUrl, rawSettings, options = {}) {
     const fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -222,6 +285,7 @@
     }
 
     const config = resolveAiConfig(rawSettings);
+    const useStream = typeof options.onChunk === 'function';
 
     // OpenAI / 相容 API 路線
     if (config.provider === 'openai') {
@@ -230,29 +294,44 @@
       }
 
       const endpoint = `${config.openaiBaseUrl}/chat/completions`;
+      const bodyObj = {
+        model: config.model,
+        temperature: 0,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: CROP_OCR_PROMPT },
+              { type: 'image_url', image_url: { url: imageDataUrl } }
+            ]
+          }
+        ]
+      };
+      if (useStream) {
+        bodyObj.stream = true;
+      }
+
       const response = await fetchImpl(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.openaiApiKey}`
         },
-        body: JSON.stringify({
-          model: config.model,
-          temperature: 0.1,
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: CROP_OCR_PROMPT },
-                { type: 'image_url', image_url: { url: imageDataUrl } }
-              ]
-            }
-          ]
-        })
+        body: JSON.stringify(bodyObj),
+        signal: options.signal
       });
 
       if (!response.ok) {
         throw new Error(await extractApiError(response, 'OpenAI API'));
+      }
+
+      if (useStream) {
+        const text = await readSseTextStream(
+          response,
+          (chunk) => chunk?.choices?.[0]?.delta?.content || chunk?.choices?.[0]?.message?.content || '',
+          options.onChunk
+        );
+        return { text };
       }
 
       const data = await response.json();
@@ -266,7 +345,8 @@
     }
 
     const { mimeType, base64Data } = parseDataUrl(imageDataUrl);
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+    const actionMethod = useStream ? 'streamGenerateContent?alt=sse&' : 'generateContent?';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:${actionMethod}key=${encodeURIComponent(config.geminiApiKey)}`;
 
     const response = await fetchImpl(endpoint, {
       method: 'POST',
@@ -282,11 +362,24 @@
           }
         ],
         generationConfig: buildFastOcrGenerationConfig(config.model)
-      })
+      }),
+      signal: options.signal
     });
 
     if (!response.ok) {
       throw new Error(await extractApiError(response, 'Gemini API'));
+    }
+
+    if (useStream) {
+      const text = await readSseTextStream(
+        response,
+        (chunk) =>
+          chunk?.candidates?.[0]?.content?.parts
+            ?.map((part) => part.text || '')
+            .join('') || '',
+        options.onChunk
+      );
+      return { text };
     }
 
     const data = await response.json();
@@ -545,6 +638,7 @@
     resolveAiConfig,
     parseDataUrl,
     buildFastOcrGenerationConfig,
+    readSseTextStream,
     extractApiError,
     base64ToUint8Array,
     uint8ArrayToBase64,

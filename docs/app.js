@@ -25,6 +25,7 @@
   let lastCroppedOcrDataUrl = '';
   let chatHistory = [];
   let activeOcrReqId = 0;
+  let activeOcrAbortController = null;
   let toastTimer = null;
 
   // iOS Safari 專用音訊解鎖與語音播放控制狀態
@@ -542,7 +543,31 @@
     $('ocrStatusLabel').textContent = '已載入圖片，請拖曳框選區域或點擊「🔍 辨識整張圖片」';
     $('chatMessages').innerHTML = '';
 
+    // 載入圖片時提前預熱目前選用 AI 服務的 DNS/TLS 連線
+    ensureAiPreconnect(settings);
+
     showToast('✅ 已載入圖片，請單指拖曳框選區域');
+  }
+
+  /**
+   * 動態注入 <link rel="preconnect"> 預熱目前選用的 AI API 網域（相容 Gemini 與自訂 OpenAI Base URL）
+   */
+  function ensureAiPreconnect(targetSettings) {
+    try {
+      const cfg = window.SmartOcrAiClient?.resolveAiConfig?.(targetSettings || settings);
+      const origin =
+        cfg && cfg.provider === 'openai'
+          ? new URL(cfg.openaiBaseUrl).origin
+          : 'https://generativelanguage.googleapis.com';
+      if (!origin || document.querySelector(`link[rel="preconnect"][href="${origin}"]`)) return;
+      const link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = origin;
+      link.crossOrigin = 'anonymous';
+      document.head.appendChild(link);
+    } catch {
+      // 忽略無效 URL 或不支援的環境
+    }
   }
 
   /**
@@ -551,6 +576,14 @@
   function clearStage() {
     stopSpeaking();
     activeOcrReqId++;
+    if (activeOcrAbortController) {
+      try {
+        activeOcrAbortController.abort();
+      } catch {
+        // 忽略中止例外
+      }
+      activeOcrAbortController = null;
+    }
     sourceImageDataUrl = '';
     cropRectNorm = null;
     lastCroppedOcrDataUrl = '';
@@ -939,7 +972,7 @@
   }
 
   /**
-   * 對目前框選區域（或整張圖片）執行 AI 極速 OCR 文字辨識
+   * 對目前框選區域（或整張圖片）執行 AI 極速串流 OCR 文字辨識
    */
   async function triggerCropOcr(useFullImage = false) {
     if (!sourceImageDataUrl) {
@@ -947,7 +980,8 @@
       return;
     }
 
-    const croppedUrl = cropImageToDataUrl(useFullImage ? null : cropRectNorm, 1600, 0.9);
+    // 最佳化 OCR 圖片尺寸至 1024px / Q0.80，顯著降低上傳體積與 Vision Token 延遲（另存與剪貼簿仍為原解析度）
+    const croppedUrl = cropImageToDataUrl(useFullImage ? null : cropRectNorm, 1024, 0.8);
     if (!croppedUrl) {
       showToast('⚠️ 圖片尚未載入完成，請稍候重試');
       return;
@@ -955,6 +989,16 @@
 
     lastCroppedOcrDataUrl = croppedUrl;
     const reqId = ++activeOcrReqId;
+
+    if (activeOcrAbortController) {
+      try {
+        activeOcrAbortController.abort();
+      } catch {
+        // 忽略中止例外
+      }
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeOcrAbortController = controller;
 
     switchInspectorTab('ocr');
     if (!useFullImage && cropRectNorm) {
@@ -965,7 +1009,14 @@
     $('ocrResultTextarea').value = '';
 
     try {
-      const res = await window.SmartOcrAiClient.ocrImage(croppedUrl, settings);
+      const res = await window.SmartOcrAiClient.ocrImage(croppedUrl, settings, {
+        signal: controller ? controller.signal : undefined,
+        onChunk: (partialText) => {
+          if (reqId !== activeOcrReqId || !partialText) return;
+          $('ocrResultTextarea').value = partialText;
+          $('ocrStatusLabel').textContent = '⚡ 正在即時接收辨識文字...';
+        }
+      });
       if (reqId !== activeOcrReqId) return;
 
       $('cropSelectionBox').classList.remove('scanning');
@@ -977,7 +1028,7 @@
         ? '✅ 辨識完成（可反白局部字詞或點擊下方按鈕操作）'
         : 'ℹ️ 此區域未偵測到文字';
     } catch (err) {
-      if (reqId !== activeOcrReqId) return;
+      if (reqId !== activeOcrReqId || (err && err.name === 'AbortError')) return;
       $('cropSelectionBox').classList.remove('scanning');
       $('ocrSpinner').hidden = true;
 
@@ -991,6 +1042,10 @@
 
       $('ocrStatusLabel').textContent = `⚠️ 辨識失敗：${err.message}`;
       showToast(`⚠️ 辨識失敗：${err.message}`);
+    } finally {
+      if (activeOcrAbortController === controller) {
+        activeOcrAbortController = null;
+      }
     }
   }
 

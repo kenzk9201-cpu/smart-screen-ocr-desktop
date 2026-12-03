@@ -335,6 +335,52 @@ async function testCoreModules() {
     );
   });
 
+  await runTest(cat, 'aiClient.js：OCR SSE 串流加速 (Gemini & OpenAI) 逐字即時回傳正確', async () => {
+    const ai = loadUmdModule('docs/aiClient.js', 'SmartOcrAiClient');
+    const ocrFn = getOcrFn(ai);
+
+    function makeSseResp(lines) {
+      const encoder = new TextEncoder();
+      const chunks = lines.map((l) => encoder.encode(l));
+      let idx = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (idx >= chunks.length) return { done: true, value: undefined };
+                return { done: false, value: chunks[idx++] };
+              }
+            };
+          }
+        }
+      };
+    }
+
+    let capturedUrl = '';
+    const progress = [];
+    const res = await ocrFn(
+      sampleImg,
+      { geminiApiKey: 'AIza-PWA-Stream', geminiModel: 'gemini-2.5-flash-lite' },
+      {
+        fetchImpl: async (url) => {
+          capturedUrl = url;
+          return makeSseResp([
+            'data: {"candidates":[{"content":{"parts":[{"text":"行動版"}]}}]}\n\n',
+            'data: {"candidates":[{"content":{"parts":[{"text":"即時串流"}]}}]}\n\n'
+          ]);
+        },
+        onChunk: (acc) => progress.push(acc)
+      }
+    );
+    assert.ok(capturedUrl.includes('streamGenerateContent?alt=sse'), `PWA Gemini 串流端點錯誤: ${capturedUrl}`);
+    assert.deepStrictEqual(progress, ['行動版', '行動版即時串流']);
+    assert.strictEqual(res.text, '行動版即時串流');
+  });
+
   await runTest(cat, 'aiClient.js：多輪對話歷史組裝正確（Gemini 與 OpenAI 雙供應商）', async () => {
     const ai = loadUmdModule('docs/aiClient.js', 'SmartOcrAiClient');
     const chatFn = getChatFn(ai);

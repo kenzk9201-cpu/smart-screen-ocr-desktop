@@ -1362,6 +1362,140 @@ async function testLoginItemHelper() {
 }
 
 // ============================================================================
+// 13. KZ 結構化翻譯格式與字根卡片渲染測試 (aiService.js + kzCardRenderer.js)
+// ============================================================================
+async function testKzTranslateFormat() {
+  const cat = 'KZ 翻譯格式';
+
+  await runTest(cat, 'detectSingleEnglishWord 正確區分英文單字與整句／段落', () => {
+    const ai = require(path.join(ROOT_DIR, 'src/main/aiService.js'));
+    assert.deepStrictEqual(ai.detectSingleEnglishWord('unclear'), { isWord: true, cleanWord: 'unclear' });
+    assert.deepStrictEqual(ai.detectSingleEnglishWord('  "unclear."  '), { isWord: true, cleanWord: 'unclear' });
+    assert.strictEqual(ai.detectSingleEnglishWord('This is unclear.').isWord, false);
+    assert.strictEqual(ai.detectSingleEnglishWord('不清楚的語意測試').isWord, false);
+  });
+
+  await runTest(cat, 'handleKzTranslate：單字回傳字根記憶結構＋2 句例句；整句僅回傳純粹翻譯', async () => {
+    const ai = require(path.join(ROOT_DIR, 'src/main/aiService.js'));
+
+    // 1. 單字模式（含 ```json 包裝容錯測試）
+    let capturedBody = null;
+    const mockWordFetch = async (_url, opts) => {
+      capturedBody = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: '```json\n' + JSON.stringify({
+                      mode: 'word',
+                      word: 'unclear',
+                      phonetic: '[ʌnˈklɪr]',
+                      pos: 'adj.',
+                      meaning: '不清楚的;不明確的;模糊的',
+                      memoryTip: 'un-＝否定、反轉，un-clear 表示「不清楚的」。',
+                      morphemes: [
+                        { type: 'prefix', label: '字首', part: 'un', meaning: '否定、反轉' },
+                        { type: 'root', label: '字根', part: 'clear', meaning: '核心字幹' }
+                      ],
+                      examples: [
+                        { en: 'The instructions were unclear.', zh: '說明不太清楚。' },
+                        { en: 'It remains unclear when we will start.', zh: '目前仍不清楚何時開始。' }
+                      ]
+                    }) + '\n```'
+                  }
+                ]
+              }
+            }
+          ]
+        })
+      };
+    };
+
+    const wordRes = await ai.handleKzTranslate(
+      { selectedText: 'unclear' },
+      { geminiApiKey: 'AIzaSyTestKey123', geminiModel: 'gemini-2.5-flash-lite' },
+      { fetchImpl: mockWordFetch }
+    );
+    assert.strictEqual(capturedBody?.generationConfig?.responseMimeType, 'application/json');
+    assert.strictEqual(capturedBody?.generationConfig?.thinkingConfig?.thinkingBudget, 0);
+    assert.strictEqual(wordRes.mode, 'word');
+    assert.strictEqual(wordRes.word, 'unclear');
+    assert.strictEqual(wordRes.phonetic, '[ʌnˈklɪr]');
+    assert.strictEqual(wordRes.pos, 'adj.');
+    assert.strictEqual(wordRes.morphemes.length, 2);
+    assert.strictEqual(wordRes.morphemes[0].type, 'prefix');
+    assert.strictEqual(wordRes.morphemes[1].type, 'root');
+    assert.strictEqual(wordRes.examples.length, 2);
+
+    // 2. 整句模式（OpenAI 路線）
+    const mockSentenceFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                mode: 'sentence',
+                translation: '這個介面現在變得非常簡潔易讀。'
+              })
+            }
+          }
+        ]
+      })
+    });
+
+    const sentRes = await ai.handleKzTranslate(
+      { selectedText: 'This interface is now very clean and readable.' },
+      { openaiApiKey: 'sk-test-openai', geminiModel: 'gpt-4o-mini' },
+      { fetchImpl: mockSentenceFetch }
+    );
+    assert.strictEqual(sentRes.mode, 'sentence');
+    assert.strictEqual(sentRes.translation, '這個介面現在變得非常簡潔易讀。');
+  });
+
+  await runTest(cat, 'kzCardRenderer.js 與桌面覆蓋層完整渲染字根色塊卡片、例句與純粹翻譯', () => {
+    const renderer = require(path.join(ROOT_DIR, 'src/renderer/kzCardRenderer.js'));
+
+    const wordHtml = renderer.buildKzCardHtml({
+      mode: 'word',
+      word: 'unclear',
+      phonetic: '[ʌnˈklɪr]',
+      pos: 'adj.',
+      meaning: '不清楚的;不明確的;模糊的',
+      memoryTip: 'un-＝否定、反轉，un-clear 表示「不清楚的」。',
+      morphemes: [
+        { type: 'prefix', label: '字首', part: 'un', meaning: '否定、反轉' },
+        { type: 'root', label: '字根', part: 'clear', meaning: '核心字幹' }
+      ],
+      examples: [
+        { en: 'The rules are unclear.', zh: '規則不明確。' },
+        { en: 'Her answer was unclear.', zh: '她的回答很模糊。' }
+      ]
+    });
+
+    assert.ok(wordHtml.includes('kz-seg-prefix') && wordHtml.includes('kz-seg-root'), '單字卡片必須包含字首與字根色塊');
+    assert.ok(wordHtml.includes('記憶技巧') && wordHtml.includes('kz-tip-prefix'), '單字卡片必須包含記憶技巧與字首標色');
+    assert.ok(wordHtml.includes('kz-morpheme-chip') && wordHtml.includes('字首') && wordHtml.includes('字根'), '必須包含字首／字根拆解小卡');
+    assert.ok(wordHtml.includes('kz-ex-speak-btn') && wordHtml.includes('kz-ex-copy-btn'), '實用例句必須附發音與複製按鈕');
+
+    const sentenceHtml = renderer.buildKzCardHtml({ mode: 'sentence', translation: '純粹翻譯結果' });
+    assert.ok(sentenceHtml.includes('kz-sentence-card') && sentenceHtml.includes('純粹翻譯結果'), '整句模式必須顯示純粹翻譯卡片');
+    assert.ok(!sentenceHtml.includes('kz-morpheme-chip') && !sentenceHtml.includes('kz-examples-box'), '整句模式不可夾雜字根卡片或例句');
+
+    const overlayHtml = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer/overlay.html'), 'utf8');
+    const overlayCss = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer/overlay.css'), 'utf8');
+    assert.ok(overlayHtml.includes('kzCardRenderer.js'), 'overlay.html 必須載入 kzCardRenderer.js');
+    assert.ok(overlayCss.includes('.kz-seg-prefix') && overlayCss.includes('.kz-seg-root'), 'overlay.css 必須定義 KZ 字根色塊樣式');
+  });
+}
+
+// ============================================================================
 // 主執行進入點
 // ============================================================================
 async function main() {
@@ -1379,6 +1513,7 @@ async function main() {
   await testThemeSystem();
   await testMacPortableBuildConfig();
   await testLoginItemHelper();
+  await testKzTranslateFormat();
 
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;

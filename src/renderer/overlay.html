@@ -121,7 +121,7 @@
       <!-- 4 個一鍵快速提問 Chips -->
       <div class="quick-chips">
         <button class="chip-btn" type="button" data-prompt="請幫我解釋這段文字的意思與背景重點">💡 解釋意思</button>
-        <button class="chip-btn" type="button" data-prompt="請將這段文字自然流暢地翻譯成繁體中文（若原文為繁中則翻譯為英文）">🌐 翻譯文字</button>
+        <button class="chip-btn" type="button" data-action="kz-translate" data-prompt="KZ 翻譯">🌐 翻譯文字</button>
         <button class="chip-btn" type="button" data-prompt="請幫我整理這段內容的條列式重點摘要">📝 重點摘要</button>
         <button class="chip-btn" type="button" data-prompt="如果這是一段程式碼或專有名詞，請解析其語法與用途">💻 解析名詞/程式</button>
       </div>
@@ -311,8 +311,9 @@
     <div class="toast" id="toastBox"></div>
   </div>
 
-  <!-- 先載入全域配色共用模組，再啟動覆蓋層互動腳本 -->
+  <!-- 先載入全域配色與 KZ 翻譯卡片共用模組，再啟動覆蓋層互動腳本 -->
   <script src="themeHelper.js"></script>
+  <script src="kzCardRenderer.js"></script>
   <script src="overlay.js"></script>
 </body>
 </html>

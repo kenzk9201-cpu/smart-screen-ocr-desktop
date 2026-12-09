@@ -62,6 +62,9 @@ contextBridge.exposeInMainWorld('smartOcrApi', {
   // 呼叫 AI 服務進行多輪上下文智慧對話
   aiChat: (payload) => ipcRenderer.invoke('ai:chat', payload),
 
+  // 呼叫 KZ 結構化翻譯服務（單字回傳字根記憶卡片＋2 句例句；整句／段落回傳純粹翻譯）
+  kzTranslate: (payload) => ipcRenderer.invoke('ai:kz-translate', payload),
+
   // 呼叫高品質自然語音合成服務（Edge 自然神經語音 / Google Gemini 官方自然語音）
   synthesizeSpeech: (payload) => ipcRenderer.invoke('tts:synthesize', payload),
 

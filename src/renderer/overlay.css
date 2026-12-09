@@ -842,3 +842,302 @@ body {
   display: none;
   pointer-events: none;
 }
+
+/* ==================== KZ 翻譯內容卡片樣式（字首/字根/字尾色塊＋實用例句＋純粹翻譯） ==================== */
+
+.msg-bubble.kz-bubble-host {
+  max-width: 100%;
+  width: 100%;
+  padding: 12px 14px;
+  background: var(--card-bg-solid);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  color: var(--text-primary);
+}
+
+.kz-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kz-word-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 左上角無縫拼接字首／字根／字尾色塊（對應 KZ 附圖紅／藍／綠拼接視覺） */
+.kz-word-blocks {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.kz-seg {
+  padding: 6px 8px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+
+.kz-seg-prefix {
+  background: #c01818;
+}
+
+.kz-seg-root {
+  background: #0088cc;
+}
+
+.kz-seg-suffix {
+  background: #059669;
+}
+
+.kz-word-meta {
+  flex: 1;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kz-word-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.45;
+}
+
+.kz-phonetic {
+  font-family: "Times New Roman", "Segoe UI", Georgia, serif;
+  font-size: 14.5px;
+  color: var(--text-secondary);
+}
+
+.kz-pos {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.kz-meaning {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.kz-tip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.kz-tip-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #64748b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.kz-tip-prefix {
+  color: #ef4444;
+  font-weight: 700;
+}
+
+.kz-tip-suffix {
+  color: #10b981;
+  font-weight: 700;
+}
+
+/* 下方字首／字根／字尾膠囊拆解小卡 */
+.kz-morpheme-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kz-morpheme-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 8px;
+  background: var(--sub-panel-bg);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.kz-m-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.kz-m-prefix {
+  background: #c01818;
+}
+
+.kz-m-root {
+  background: #0088cc;
+}
+
+.kz-m-suffix {
+  background: #059669;
+}
+
+.kz-m-part {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.kz-m-meaning {
+  color: var(--text-secondary);
+}
+
+/* 單字 2 句實用例句區塊 */
+.kz-examples-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-faint);
+}
+
+.kz-examples-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.kz-example-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--sub-panel-bg);
+  border: 1px solid var(--border-faint);
+}
+
+.kz-example-en-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kz-example-en {
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--text-primary);
+  flex: 1;
+}
+
+.kz-ex-hl {
+  background: var(--accent-tint);
+  color: var(--accent-color);
+  padding: 0 3px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.kz-example-zh {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  padding-left: 14px;
+}
+
+.kz-example-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.kz-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.kz-icon-btn:hover {
+  background: var(--btn-hover-bg);
+  color: var(--text-primary);
+  border-color: var(--accent-color);
+}
+
+/* 整句／段落模式：極簡純粹翻譯呈現 */
+.kz-sentence-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kz-sentence-text {
+  font-size: 14px;
+  line-height: 1.68;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kz-card-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.kz-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.kz-mini-btn:hover {
+  background: var(--btn-hover-bg);
+  color: var(--text-primary);
+  border-color: var(--accent-color);
+}

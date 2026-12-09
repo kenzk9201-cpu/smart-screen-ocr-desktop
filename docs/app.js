@@ -1120,6 +1120,67 @@
     }
   }
 
+  /**
+   * 執行 KZ 結構化翻譯並以字根色塊卡片／純粹翻譯呈現（不含冗餘解釋）
+   * @param {string} [overrideText] - 可選指定翻譯文字
+   */
+  async function runKzTranslation(overrideText) {
+    const selectedText = (typeof overrideText === 'string' ? overrideText : $('chatContextTextarea').value).trim();
+    if (!selectedText) {
+      showToast('⚠️ 尚無可翻譯的文字');
+      return;
+    }
+
+    const loadingBubble = appendChatBubble('model', '🌐 KZ 翻譯中...');
+    loadingBubble.classList.add('kz-bubble-host');
+    $('sendChatBtn').disabled = true;
+
+    try {
+      const kzData = await window.SmartOcrAiClient.kzTranslate({ selectedText }, settings);
+      $('sendChatBtn').disabled = false;
+
+      if (window.SmartOcrKzCard && typeof window.SmartOcrKzCard.renderKzCardInto === 'function') {
+        window.SmartOcrKzCard.renderKzCardInto(loadingBubble, kzData, {
+          onSpeak: (textToSpeak) => speakText(textToSpeak, 'speakOcrBtn'),
+          onCopy: async (textToCopy, toastMsg) => {
+            await copyToClipboard(textToCopy);
+            showToast(toastMsg || '✅ 已複製！');
+          }
+        });
+        const plainSummary = window.SmartOcrKzCard.formatKzPlainText(kzData);
+        chatHistory.push({ role: 'user', text: `請翻譯：${selectedText}` });
+        chatHistory.push({ role: 'model', text: plainSummary });
+      } else {
+        renderModelBubble(loadingBubble, kzData?.translation || kzData?.meaning || '（無翻譯內容）');
+      }
+
+      const container = $('chatMessages');
+      container.scrollTop = container.scrollHeight;
+    } catch (err) {
+      $('sendChatBtn').disabled = false;
+      if (err.message === 'NO_API_KEY' || err.message === 'NO_OPENAI_API_KEY') {
+        const label = err.message === 'NO_OPENAI_API_KEY' ? 'OpenAI' : 'Gemini';
+        loadingBubble.textContent = `⚠️ 請先點擊右上角「⚙️ 設定」填入 ${label} API Key。`;
+        openSettingsModal();
+        return;
+      }
+      loadingBubble.textContent = `⚠️ 翻譯失敗：${err.message}`;
+    }
+  }
+
+  /**
+   * 切換至 AI 對話頁籤並立即以 KZ 翻譯格式呈現結果
+   */
+  function openKzTranslateWithText(text) {
+    const cleanText = (text || '').trim();
+    if (!cleanText) {
+      showToast('⚠️ 尚無可翻譯的文字');
+      return;
+    }
+    openChatWithText(cleanText, '');
+    runKzTranslation(cleanText);
+  }
+
   // ==================== 設定與捷徑教學彈窗 ====================
 
   let previewThemePreset = 'midnight';
@@ -1349,10 +1410,7 @@
     });
 
     $('translateOcrBtn').addEventListener('click', () => {
-      openChatWithText(
-        getTargetTextFromOcrBox(),
-        '請將這段文字自然流暢地翻譯成繁體中文（若原文已是繁體中文，請翻譯成英文並附上重點說明）'
-      );
+      openKzTranslateWithText(getTargetTextFromOcrBox());
     });
 
     $('shareCropBtn').addEventListener('click', saveOrShareCroppedImage);
@@ -1376,6 +1434,10 @@
 
     document.querySelectorAll('.chip-btn').forEach((chip) => {
       chip.addEventListener('click', () => {
+        if (chip.getAttribute('data-action') === 'kz-translate') {
+          runKzTranslation();
+          return;
+        }
         const prompt = chip.getAttribute('data-prompt');
         if (prompt) sendChatMessage(prompt);
       });

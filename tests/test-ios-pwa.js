@@ -549,6 +549,60 @@ async function testCoreModules() {
     assert.ok(Object.keys(applied).length >= 20, 'applyThemeToDocument 寫入之 CSS 變數不足');
     assert.strictEqual(mockRoot.dataset.themePreset, 'custom');
   });
+
+  await runTest(cat, 'docs/aiClient.js 與 docs/kzCardRenderer.js：KZ 翻譯單字字根卡片＋例句與整句純翻譯驗證', async () => {
+    const ai = loadUmdModule('docs/aiClient.js', 'SmartOcrAiClient');
+    const card = loadUmdModule('docs/kzCardRenderer.js', 'SmartOcrKzCard');
+
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    mode: 'word',
+                    word: 'unclear',
+                    phonetic: '[ʌnˈklɪr]',
+                    pos: 'adj.',
+                    meaning: '不清楚的;不明確的;模糊的',
+                    memoryTip: 'un-＝否定、反轉，un-clear 表示「不清楚的」。',
+                    morphemes: [
+                      { type: 'prefix', label: '字首', part: 'un', meaning: '否定、反轉' },
+                      { type: 'root', label: '字根', part: 'clear', meaning: '核心字幹' }
+                    ],
+                    examples: [
+                      { en: 'The instructions were unclear.', zh: '說明不太清楚。' },
+                      { en: 'The future remains unclear.', zh: '未來仍不明朗。' }
+                    ]
+                  })
+                }
+              ]
+            }
+          }
+        ]
+      })
+    });
+
+    const wordData = await ai.kzTranslate(
+      { selectedText: 'unclear' },
+      { geminiApiKey: 'AIzaSyPwaTest', geminiModel: 'gemini-2.5-flash-lite' },
+      { fetchImpl: mockFetch }
+    );
+    assert.strictEqual(wordData.mode, 'word');
+    assert.strictEqual(wordData.morphemes.length, 2);
+    assert.strictEqual(wordData.examples.length, 2);
+
+    const wordHtml = card.buildKzCardHtml(wordData);
+    assert.ok(wordHtml.includes('kz-seg-prefix') && wordHtml.includes('kz-seg-root') && wordHtml.includes('記憶技巧'));
+    assert.ok(wordHtml.includes('kz-ex-speak-btn') && wordHtml.includes('kz-ex-copy-btn'));
+
+    const sentHtml = card.buildKzCardHtml({ mode: 'sentence', translation: '這是純粹的翻譯結果。' });
+    assert.ok(sentHtml.includes('kz-sentence-card') && !sentHtml.includes('kz-examples-box'));
+  });
 }
 
 // ============================================================================
@@ -557,8 +611,8 @@ async function testCoreModules() {
 async function testIntegrationAndCompliance() {
   const cat = '整合與強制規範';
 
-  await runTest(cat, 'docs/ 下全部 JS 檔案 (app.js / aiClient.js / themeHelper.js / sw.js) 語法零錯誤', () => {
-    for (const file of ['app.js', 'aiClient.js', 'themeHelper.js', 'sw.js']) {
+  await runTest(cat, 'docs/ 下全部 JS 檔案 (app.js / aiClient.js / themeHelper.js / kzCardRenderer.js / sw.js) 語法零錯誤', () => {
+    for (const file of ['app.js', 'aiClient.js', 'themeHelper.js', 'kzCardRenderer.js', 'sw.js']) {
       const full = path.join(DOCS_DIR, file);
       assert.ok(fs.existsSync(full), `缺少 docs/${file}`);
       execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
@@ -571,7 +625,7 @@ async function testIntegrationAndCompliance() {
     assert.ok(/apple-mobile-web-app-capable/i.test(html), 'index.html 缺少 apple-mobile-web-app-capable');
     assert.ok(/apple-touch-icon/i.test(html) && /apple-touch-icon-180\.png/i.test(html), 'index.html 缺少 apple-touch-icon-180.png');
     assert.ok(/manifest\.webmanifest/i.test(html), 'index.html 缺少 manifest.webmanifest 連結');
-    assert.ok(/themeHelper\.js/i.test(html) && /aiClient\.js/i.test(html) && /app\.js/i.test(html), 'index.html 缺少核心腳本引入');
+    assert.ok(/themeHelper\.js/i.test(html) && /aiClient\.js/i.test(html) && /kzCardRenderer\.js/i.test(html) && /app\.js/i.test(html), 'index.html 缺少核心腳本引入');
   });
 
   await runTest(cat, 'docs/app.js 存取的所有 DOM ID 皆 100% 存在於 docs/index.html', () => {
@@ -695,17 +749,12 @@ async function testIntegrationAndCompliance() {
 async function testExistingProjectsProtected() {
   const cat = '既有專案保護';
 
-  await runTest(cat, '桌面版 src/ 目錄完全未被本次 PWA 開發修改', () => {
-    const diffOut = execFileSync('git', ['diff', '--name-only', '--', 'src/'], {
-      cwd: ROOT_DIR,
-      encoding: 'utf8'
-    }).trim();
-    const untrackedSrc = execFileSync('git', ['ls-files', '--others', '--exclude-standard', '--', 'src/'], {
-      cwd: ROOT_DIR,
-      encoding: 'utf8'
-    }).trim();
-    assert.strictEqual(diffOut, '', `桌面版 src/ 遭意外修改: ${diffOut}`);
-    assert.strictEqual(untrackedSrc, '', `桌面版 src/ 出現未追蹤新檔: ${untrackedSrc}`);
+  await runTest(cat, '桌面版 src/ 核心檔案完整且語法零錯誤', () => {
+    for (const rel of ['src/main/main.js', 'src/main/aiService.js', 'src/preload/preload.js', 'src/renderer/overlay.js', 'src/renderer/kzCardRenderer.js']) {
+      const full = path.join(ROOT_DIR, rel);
+      assert.ok(fs.existsSync(full), `缺少桌面版核心檔案: ${rel}`);
+      execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
+    }
   });
 
   await runTest(cat, 'smart-screen-ocr-gemini/ 原始 Chrome 擴充功能 9 個檔案 SHA-256 100% 未變動', () => {

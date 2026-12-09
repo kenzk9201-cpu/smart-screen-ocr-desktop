@@ -1170,6 +1170,80 @@
     }
   }
 
+  /**
+   * 執行 KZ 結構化翻譯並直接以字根色塊卡片／純粹翻譯呈現（不輸出冗長說明與雜亂前置語）
+   * @param {string} [overrideText] - 可選指定翻譯文字（未提供時讀取上下文編輯框）
+   */
+  async function runKzTranslation(overrideText) {
+    const selectedText = (typeof overrideText === 'string' ? overrideText : $('contextTextarea').value).trim();
+    if (!selectedText) {
+      showToast('⚠️ 尚無可翻譯的文字');
+      return;
+    }
+
+    const loadingBubble = appendChatBubble('model', '🌐 KZ 翻譯中...');
+    loadingBubble.classList.add('kz-bubble-host');
+    $('sendChatBtn').disabled = true;
+
+    if (!window.smartOcrApi || typeof window.smartOcrApi.kzTranslate !== 'function') {
+      $('sendChatBtn').disabled = false;
+      loadingBubble.innerHTML = '⚠️ 無法連接桌面 KZ 翻譯服務';
+      return;
+    }
+
+    try {
+      const res = await window.smartOcrApi.kzTranslate({ selectedText });
+      $('sendChatBtn').disabled = false;
+
+      if (!res || !res.ok || !res.data) {
+        if (res?.error === 'NO_API_KEY' || res?.error === 'NO_OPENAI_API_KEY') {
+          const providerLabel = res.error === 'NO_OPENAI_API_KEY' ? 'OpenAI' : 'Gemini';
+          loadingBubble.innerHTML = `⚠️ 請先點擊上方「⚙️ 設定」填入 ${providerLabel} API Key。`;
+          openSettingsModal();
+          return;
+        }
+        loadingBubble.innerHTML = `⚠️ 翻譯失敗：${escapeHtml(res?.error || '無法取得回應')}`;
+        return;
+      }
+
+      const kzData = res.data;
+      if (window.SmartOcrKzCard && typeof window.SmartOcrKzCard.renderKzCardInto === 'function') {
+        window.SmartOcrKzCard.renderKzCardInto(loadingBubble, kzData, {
+          onSpeak: (textToSpeak) => speakText(textToSpeak),
+          onCopy: async (textToCopy, toastMsg) => {
+            await copyToClipboard(textToCopy);
+            showToast(toastMsg || '✅ 已複製！');
+          }
+        });
+        const plainSummary = window.SmartOcrKzCard.formatKzPlainText(kzData);
+        chatHistory.push({ role: 'user', text: `請翻譯：${selectedText}` });
+        chatHistory.push({ role: 'model', text: plainSummary });
+      } else {
+        const fallback = kzData.translation || kzData.meaning || '';
+        renderModelBubbleContent(loadingBubble, fallback);
+      }
+
+      const container = $('chatMessages');
+      container.scrollTop = container.scrollHeight;
+    } catch (err) {
+      $('sendChatBtn').disabled = false;
+      loadingBubble.innerHTML = `⚠️ 發生錯誤：${escapeHtml(err.message)}`;
+    }
+  }
+
+  /**
+   * 開啟懸浮面板並立即以 KZ 格式翻譯選取文字
+   */
+  function openKzTranslatePanelWithText(text) {
+    const cleanText = (text || '').trim();
+    if (!cleanText) {
+      showToast('⚠️ 尚無可翻譯的文字');
+      return;
+    }
+    openGeminiPanelWithText(cleanText, '');
+    runKzTranslation(cleanText);
+  }
+
   // ==================== 滑鼠框選、拖曳面板與設定 Modal 管理 ====================
 
   /**
@@ -1690,13 +1764,10 @@
       openGeminiPanelWithText(text, '請解釋並分析這段內容');
     });
 
-    // 翻譯按鈕
+    // 翻譯按鈕（採用 KZ 翻譯格式：單字顯示字根色塊卡片＋2 句例句；整句僅顯示純粹翻譯）
     $('translateSelectedBtn').addEventListener('click', () => {
       const text = getTargetTextFromCard();
-      openGeminiPanelWithText(
-        text,
-        '請將這段文字自然流暢地翻譯成繁體中文（若原文已是繁體中文，請翻譯成英文並附上重點說明）'
-      );
+      openKzTranslatePanelWithText(text);
     });
 
     // 另存框選區域為高畫質 JPG 圖片
@@ -1728,9 +1799,13 @@
       }
     });
 
-    // 綁定 4 個快速提問 Chips
+    // 綁定 4 個快速提問 Chips（其中「🌐 翻譯文字」改走 KZ 翻譯卡片格式）
     document.querySelectorAll('.chip-btn').forEach((chip) => {
       chip.addEventListener('click', () => {
+        if (chip.getAttribute('data-action') === 'kz-translate') {
+          runKzTranslation();
+          return;
+        }
         const prompt = chip.getAttribute('data-prompt');
         if (prompt) {
           sendChatMessage(prompt);

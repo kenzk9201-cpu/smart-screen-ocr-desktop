@@ -23,7 +23,7 @@ const {
 
 const { createSettingsStore, DEFAULT_SETTINGS } = require('./settingsStore');
 const { toElectronAccelerator, formatShortcutForDisplay, DEFAULT_SHORTCUT } = require('./shortcutHelper');
-const { handleCropOCR, handleAIChat, parseDataUrl, preconnectAiEndpoint } = require('./aiService');
+const { handleCropOCR, handleAIChat, handleKzTranslate, parseDataUrl, preconnectAiEndpoint } = require('./aiService');
 const { synthesizeSpeech, getTtsOptions } = require('./ttsService');
 const {
   buildLoginItemSettings,
@@ -788,6 +788,16 @@ function registerIpcHandlers() {
   ipcMain.handle('ai:chat', async (_event, payload) => {
     try {
       const data = await handleAIChat(payload, currentSettings);
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
+
+  // 執行 KZ 結構化翻譯（單字字根記憶卡片＋2 句例句；整句／段落純粹翻譯）
+  ipcMain.handle('ai:kz-translate', async (_event, payload) => {
+    try {
+      const data = await handleKzTranslate(payload, currentSettings);
       return { ok: true, data };
     } catch (err) {
       return { ok: false, error: err.message || String(err) };

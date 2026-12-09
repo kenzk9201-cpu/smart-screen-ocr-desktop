@@ -491,6 +491,257 @@ async function handleAIChat(payload, rawSettings, options = {}) {
   return { reply };
 }
 
+/**
+ * 判斷輸入文字是否為單一英文單字（決定 KZ 翻譯輸出「字根記憶卡片」或「純粹精簡翻譯」）
+ * 會自動去除前後空白與常見外圍標點符號
+ * @param {string} rawText - 使用者選取的原始文字
+ * @returns {{ isWord: boolean, cleanWord: string }}
+ */
+function detectSingleEnglishWord(rawText) {
+  const trimmed = String(rawText || '').trim();
+  const stripped = trimmed.replace(/^[\s"'“”‘’「」『』()\[\]{}<>,.!?;:：，。！？]+|[\s"'“”‘’「」『』()\[\]{}<>,.!?;:：，。！？]+$/g, '');
+  const isWord = /^[A-Za-z][A-Za-z'-]{0,35}$/.test(stripped);
+  return { isWord, cleanWord: stripped };
+}
+
+/**
+ * 建構 KZ 翻譯格式專用提示詞（單字輸出字根色塊卡片＋2 句例句；整句／段落僅輸出純粹翻譯）
+ * @param {string} text - 待翻譯文字
+ * @returns {{ mode: 'word' | 'sentence', cleanTarget: string, prompt: string }}
+ */
+function buildKzTranslatePrompt(text) {
+  const cleanText = String(text || '').trim();
+  const { isWord, cleanWord } = detectSingleEnglishWord(cleanText);
+
+  if (isWord) {
+    const prompt = `請針對英文單字「${cleanWord}」以嚴格 JSON 物件輸出 KZ 字根記憶翻譯卡片（禁止輸出 Markdown 標記、程式碼框或任何前言結語）：
+{
+  "mode": "word",
+  "word": "${cleanWord}",
+  "phonetic": "KK 或 IPA 音標（例如 [ʌnˈklɪr]）",
+  "pos": "常見詞性縮寫（例如 adj. / n. / v. / adv.）",
+  "meaning": "極簡繁體中文釋義，以分號分隔（例如 不清楚的;不明確的;模糊的），禁止冗長解釋",
+  "memoryTip": "精簡一句話字根記憶技巧（例如 un-＝否定、反轉，un-clear 表示「不清楚的」。）",
+  "morphemes": [
+    { "type": "prefix", "label": "字首", "part": "un", "meaning": "否定、反轉" },
+    { "type": "root", "label": "字根", "part": "clear", "meaning": "核心字幹" }
+  ],
+  "examples": [
+    { "en": "自然實用的英文例句 1（目標單字勿加引號）", "zh": "繁體中文翻譯 1" },
+    { "en": "自然實用的英文例句 2（目標單字勿加引號）", "zh": "繁體中文翻譯 2" }
+  ]
+}
+規則：
+1. morphemes 陣列依單字拼字順序拆解（type 僅限 "prefix"、"root"、"suffix"；label 對應「字首」、「字根」、「字尾」）；若無字首或字尾只列實際存在部分，且至少須有 1 個 root。
+2. examples 固定提供 2 句自然實用英文例句與對應繁體中文翻譯。
+3. 全程使用繁體中文，嚴禁簡體中文、開場白或額外說明文字。`;
+    return { mode: 'word', cleanTarget: cleanWord, prompt };
+  }
+
+  const prompt = `請將以下文字自然流暢地翻譯成繁體中文（若原文已是繁體中文，則翻譯成自然流暢的英文）。
+嚴格只輸出以下 JSON 物件，禁止任何前言、補充說明、解析、條列或 Markdown 標記：
+{
+  "mode": "sentence",
+  "translation": "純粹翻譯結果文字（保留原本必要換行，不含任何說明或外框引號）"
+}
+原文：
+"""
+${cleanText}
+"""`;
+  return { mode: 'sentence', cleanTarget: cleanText, prompt };
+}
+
+/**
+ * 容錯解析 AI 回傳的 KZ 翻譯 JSON 字串，確保輸出結構完整可用
+ * @param {string} rawReply - AI 原始輸出文字
+ * @param {string} originalText - 原始選取文字
+ * @param {'word' | 'sentence'} expectedMode - 預期模式
+ * @returns {object} 標準化 KZ 翻譯結構物件
+ */
+function parseKzTranslateResponse(rawReply, originalText, expectedMode) {
+  const raw = String(rawReply || '').trim();
+  const stripped = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(stripped);
+  } catch {
+    // 嘗試擷取第一組完整 JSON 物件區段以容忍模型前後多餘文字
+    const start = stripped.indexOf('{');
+    const end = stripped.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        parsed = JSON.parse(stripped.slice(start, end + 1));
+      } catch {
+        parsed = null;
+      }
+    }
+  }
+
+  const { cleanWord } = detectSingleEnglishWord(originalText);
+
+  if (parsed && typeof parsed === 'object') {
+    const mode = parsed.mode === 'word' || (expectedMode === 'word' && (parsed.meaning || parsed.morphemes))
+      ? 'word'
+      : 'sentence';
+
+    if (mode === 'word') {
+      const word = String(parsed.word || cleanWord || originalText || '').trim();
+      const rawMorphemes = Array.isArray(parsed.morphemes) ? parsed.morphemes : [];
+      const normalizedMorphemes = rawMorphemes
+        .filter((m) => m && String(m.part || '').trim())
+        .map((m) => {
+          const t = String(m.type || '').trim().toLowerCase();
+          const type = (t === 'prefix' || t === '字首') ? 'prefix' : (t === 'suffix' || t === '字尾') ? 'suffix' : 'root';
+          const defaultLabel = type === 'prefix' ? '字首' : type === 'suffix' ? '字尾' : '字根';
+          return {
+            type,
+            label: String(m.label || defaultLabel).trim(),
+            part: String(m.part || '').trim(),
+            meaning: String(m.meaning || '').trim()
+          };
+        });
+
+      const finalMorphemes = normalizedMorphemes.length > 0
+        ? normalizedMorphemes
+        : [{ type: 'root', label: '字根', part: word, meaning: '核心字幹' }];
+
+      const rawExamples = Array.isArray(parsed.examples) ? parsed.examples : [];
+      const examples = rawExamples
+        .filter((ex) => ex && (ex.en || ex.zh))
+        .slice(0, 2)
+        .map((ex) => ({
+          en: String(ex.en || '').trim(),
+          zh: String(ex.zh || '').trim()
+        }));
+
+      return {
+        mode: 'word',
+        word,
+        phonetic: String(parsed.phonetic || '').trim(),
+        pos: String(parsed.pos || '').trim(),
+        meaning: String(parsed.meaning || parsed.translation || '').trim(),
+        memoryTip: String(parsed.memoryTip || '').trim(),
+        morphemes: finalMorphemes,
+        examples
+      };
+    }
+
+    const translation = String(parsed.translation || parsed.meaning || '').trim();
+    if (translation) {
+      return { mode: 'sentence', translation };
+    }
+  }
+
+  // 若自訂模型未回傳合法 JSON，自動優雅降級為純粹翻譯文字（移除多餘包裝）
+  const fallbackText = stripped
+    .replace(/^(翻譯結果|翻譯|譯文)\s*[：:]\s*/i, '')
+    .trim();
+  return {
+    mode: 'sentence',
+    translation: fallbackText || '（無翻譯內容）'
+  };
+}
+
+/**
+ * KZ 翻譯專用 API 服務：單字回傳結構化字根色塊卡片＋2 句例句；整句／段落僅回傳純粹翻譯
+ * @param {{ selectedText?: string }} payload - 翻譯輸入
+ * @param {object} rawSettings - 應用程式設定物件
+ * @param {{ fetchImpl?: Function }} [options] - 可選相依注入（測試用）
+ * @returns {Promise<object>} 標準化 KZ 翻譯資料
+ */
+async function handleKzTranslate(payload, rawSettings, options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('執行環境缺少 fetch 函式，無法呼叫 AI API');
+  }
+
+  const selectedText = String(payload?.selectedText || '').trim();
+  if (!selectedText) {
+    throw new Error('請先框選或輸入要翻譯的文字');
+  }
+
+  const config = resolveAiConfig(rawSettings);
+  const { mode, prompt } = buildKzTranslatePrompt(selectedText);
+
+  // OpenAI 或相容 API 路線
+  if (config.provider === 'openai') {
+    if (!config.openaiApiKey) {
+      throw new Error('NO_OPENAI_API_KEY');
+    }
+
+    const endpoint = `${config.openaiBaseUrl}/chat/completions`;
+    const bodyObj = {
+      model: config.model,
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'system',
+          content: '你是專業精簡的 KZ 翻譯引擎，僅依指定 JSON 結構輸出繁體中文結果，絕不附加任何額外說明或閒聊。'
+        },
+        { role: 'user', content: prompt }
+      ]
+    };
+
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.openaiApiKey}`
+      },
+      body: JSON.stringify(bodyObj)
+    });
+
+    if (!response.ok) {
+      throw new Error(await extractApiError(response, 'OpenAI API'));
+    }
+
+    const data = await response.json();
+    const rawReply = (data?.choices?.[0]?.message?.content || '').trim();
+    return parseKzTranslateResponse(rawReply, selectedText, mode);
+  }
+
+  // Google Gemini API 路線
+  if (!config.geminiApiKey) {
+    throw new Error('NO_API_KEY');
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+  const generationConfig = {
+    temperature: 0.1,
+    responseMimeType: 'application/json'
+  };
+  if (/gemini-2\.5-flash/i.test(config.model)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: '你是專業精簡的 KZ 翻譯引擎，僅依指定 JSON 結構輸出繁體中文結果，絕不附加任何額外說明或閒聊。' }]
+      },
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig
+    })
+  });
+
+  if (!response.ok) {
+    throw new Error(await extractApiError(response, 'Gemini API'));
+  }
+
+  const data = await response.json();
+  const rawReply = data?.candidates?.[0]?.content?.parts
+    ?.map((part) => part.text || '')
+    .join('')
+    .trim() || '';
+  return parseKzTranslateResponse(rawReply, selectedText, mode);
+}
+
 module.exports = {
   DEFAULT_MODEL,
   DEFAULT_OPENAI_BASE_URL,
@@ -502,6 +753,10 @@ module.exports = {
   preconnectAiEndpoint,
   readSseTextStream,
   extractApiError,
+  detectSingleEnglishWord,
+  buildKzTranslatePrompt,
+  parseKzTranslateResponse,
   handleCropOCR,
-  handleAIChat
+  handleAIChat,
+  handleKzTranslate
 };

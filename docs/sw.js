@@ -10,7 +10,7 @@
 
 // 快取版本前綴與目前版本號（更新靜態檔案時遞增版本以觸發自動清舊快取）
 const CACHE_PREFIX = 'smart-screen-ocr-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 
 // 離線 App 殼必備靜態資產清單
 const APP_SHELL_ASSETS = [
@@ -20,6 +20,7 @@ const APP_SHELL_ASSETS = [
   './app.js',
   './themeHelper.js',
   './aiClient.js',
+  './kzCardRenderer.js',
   './manifest.webmanifest',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',

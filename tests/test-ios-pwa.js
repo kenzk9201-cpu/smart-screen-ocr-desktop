@@ -598,10 +598,29 @@ async function testCoreModules() {
 
     const wordHtml = card.buildKzCardHtml(wordData);
     assert.ok(wordHtml.includes('kz-seg-prefix') && wordHtml.includes('kz-seg-root') && wordHtml.includes('記憶技巧'));
-    assert.ok(wordHtml.includes('kz-ex-speak-btn') && wordHtml.includes('kz-ex-copy-btn'));
+    assert.ok(wordHtml.includes('kz-ex-speak-btn') && wordHtml.includes('kz-ex-copy-btn') && wordHtml.includes('kz-save-gdocs-btn'));
 
     const sentHtml = card.buildKzCardHtml({ mode: 'sentence', translation: '這是純粹的翻譯結果。' });
-    assert.ok(sentHtml.includes('kz-sentence-card') && !sentHtml.includes('kz-examples-box'));
+    assert.ok(sentHtml.includes('kz-sentence-card') && sentHtml.includes('kz-save-gdocs-btn') && !sentHtml.includes('kz-examples-box'));
+
+    // 驗證 PWA Google Docs 同步客戶端（預設文件名稱「單字卡」、text/plain 防 CORS preflight、捲軸置頂）
+    assert.strictEqual(ai.DEFAULT_GOOGLE_DOCS_NAME, '單字卡');
+    assert.ok(ai.getGoogleDocsAppsScript().includes('insertTable(0'), 'PWA 內建 Apps Script 必須將最新卡片插在最上方');
+    let sentBody = null;
+    const mockGdocsFetch = async (_url, opts) => {
+      sentBody = JSON.parse(opts.body);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, docName: sentBody.docName, docUrl: 'https://docs.google.com/document/d/pwa/edit' }) };
+    };
+    const saveRes = await ai.saveCardToGoogleDocs(
+      { kzData: wordData, sourceText: 'unclear' },
+      { googleDocsName: '單字卡', googleDocsWebAppUrl: 'https://script.google.com/macros/s/AKfycbPwa/exec' },
+      { fetchImpl: mockGdocsFetch }
+    );
+    assert.strictEqual(saveRes.ok, true);
+    assert.strictEqual(sentBody.docName, '單字卡');
+
+    const pwaAppJs = fs.readFileSync(path.join(DOCS_DIR, 'app.js'), 'utf8');
+    assert.ok(pwaAppJs.includes("scrollIntoView({ behavior: 'auto', block: 'start' })"), 'PWA 翻譯卡片渲染後必須將捲軸置頂至卡片開頭');
   });
 }
 

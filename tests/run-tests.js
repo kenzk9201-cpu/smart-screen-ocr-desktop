@@ -828,6 +828,55 @@ async function testAssetsAndBuildConfig() {
     assert.ok(fs.existsSync(path.join(ROOT_DIR, 'start-mac.command')), '缺少 start-mac.command');
     assert.ok(fs.existsSync(path.join(ROOT_DIR, 'README.md')), '缺少 README.md');
   });
+
+  await runTest(cat, 'Windows 打包採用 %TEMP% 暫存隔離並僅回寫 .exe（防止 .nsis.7z 觸發雲端同步錯誤）', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+    assert.strictEqual(pkg.scripts['build:win'], 'node scripts/build-win-safe.js', 'build:win 必須透過安全打包腳本執行');
+    assert.strictEqual(pkg.scripts['build:win-dir'], 'node scripts/build-win-safe.js --dir', 'build:win-dir 必須透過安全打包腳本執行');
+
+    const safeBuild = require(path.join(ROOT_DIR, 'scripts', 'build-win-safe.js'));
+
+    // 驗證中繼檔過濾邏輯：必須排除 .nsis.7z、.blockmap、.yml 等檔案
+    assert.strictEqual(safeBuild.isExcludedTempArtifact('smart-screen-ocr-desktop-1.0.0-x64.nsis.7z'), true, '必須排除 .nsis.7z 暫存檔');
+    assert.strictEqual(safeBuild.isExcludedTempArtifact('Smart Screen OCR Setup 1.0.0.exe.blockmap'), true, '必須排除 .blockmap');
+    assert.strictEqual(safeBuild.isExcludedTempArtifact('Smart Screen OCR Setup 1.0.0.exe'), false, '不應排除最終 .exe 成品');
+
+    // 驗證參數組裝必導向外部暫存目錄
+    const mockTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-ocr-safebuild-test-'));
+    const mockTempOut = path.join(mockTempRoot, 'staging-out');
+    const mockDist = path.join(mockTempRoot, 'mock-dist');
+    try {
+      const args = safeBuild.createBuildArgs(mockTempOut, ['--publish', 'never']);
+      assert.ok(args.includes(`--config.directories.output=${mockTempOut}`), '必須以 --config.directories.output 將建置導向暫存區');
+
+      // 模擬打包暫存區同時含有中繼檔與最終成品，驗證僅 .exe 被複製且保留既有 portable-data
+      fs.mkdirSync(path.join(mockTempOut, 'win-unpacked'), { recursive: true });
+      fs.writeFileSync(path.join(mockTempOut, 'smart-screen-ocr-desktop-1.0.0-x64.nsis.7z'), 'temp-7z');
+      fs.writeFileSync(path.join(mockTempOut, 'Smart Screen OCR Setup 1.0.0.exe.blockmap'), 'blockmap');
+      fs.writeFileSync(path.join(mockTempOut, 'Smart Screen OCR Setup 1.0.0.exe'), 'setup-exe');
+      fs.writeFileSync(path.join(mockTempOut, 'Smart Screen OCR-1.0.0-Portable-x64.exe'), 'portable-exe');
+
+      fs.mkdirSync(path.join(mockDist, 'portable-data'), { recursive: true });
+      fs.writeFileSync(path.join(mockDist, 'portable-data', 'settings.json'), '{"keep":true}');
+
+      const copied = safeBuild.copyArtifactsToDist(mockTempOut, mockDist, false);
+      assert.strictEqual(copied.length, 2, '應僅複製 2 支最終 .exe 成品');
+      assert.ok(fs.existsSync(path.join(mockDist, 'Smart Screen OCR Setup 1.0.0.exe')), 'Setup .exe 未複製');
+      assert.ok(fs.existsSync(path.join(mockDist, 'Smart Screen OCR-1.0.0-Portable-x64.exe')), 'Portable .exe 未複製');
+      assert.strictEqual(fs.existsSync(path.join(mockDist, 'smart-screen-ocr-desktop-1.0.0-x64.nsis.7z')), false, '禁止將 .nsis.7z 複製回 dist/');
+      assert.strictEqual(fs.existsSync(path.join(mockDist, 'win-unpacked')), false, '一般模式禁止將 win-unpacked 複製回 dist/');
+      assert.strictEqual(
+        fs.readFileSync(path.join(mockDist, 'portable-data', 'settings.json'), 'utf8'),
+        '{"keep":true}',
+        '必須完整保留既有的 dist/portable-data/ 使用者資料'
+      );
+
+      // 驗證 dry-run 正常結束且退出碼為 0
+      assert.strictEqual(safeBuild.runSafeWinBuild(['--dry-run']), 0, 'dry-run 模式必須正常回傳 0');
+    } finally {
+      fs.rmSync(mockTempRoot, { recursive: true, force: true });
+    }
+  });
 }
 
 // ============================================================================
@@ -1492,8 +1541,62 @@ async function testKzTranslateFormat() {
 
     const overlayHtml = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer/overlay.html'), 'utf8');
     const overlayCss = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer/overlay.css'), 'utf8');
+    const overlayJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer/overlay.js'), 'utf8');
     assert.ok(overlayHtml.includes('kzCardRenderer.js'), 'overlay.html 必須載入 kzCardRenderer.js');
     assert.ok(overlayCss.includes('.kz-seg-prefix') && overlayCss.includes('.kz-seg-root'), 'overlay.css 必須定義 KZ 字根色塊樣式');
+    assert.ok(wordHtml.includes('kz-save-gdocs-btn') && sentenceHtml.includes('kz-save-gdocs-btn'), '單字與整句 KZ 卡片皆須提供存到 Google Docs 按鈕');
+    assert.ok(overlayJs.includes("scrollIntoView({ behavior: 'auto', block: 'start' })"), '桌面版翻譯卡片渲染後必須將捲軸對齊卡片最上方，避免停留在例句底部');
+  });
+
+  await runTest(cat, 'googleDocsService.js：文件名稱預設「單字卡」、URL 驗證、最新插在最上方腳本與寫入測試', async () => {
+    const storeMod = require(path.join(ROOT_DIR, 'src/main/settingsStore.js'));
+    assert.strictEqual(storeMod.DEFAULT_SETTINGS.googleDocsName, '單字卡', '預設 Google Docs 文件名稱必須為「單字卡」');
+
+    const gdocs = require(path.join(ROOT_DIR, 'src/main/googleDocsService.js'));
+    assert.strictEqual(gdocs.validateGoogleDocsWebAppUrl('').error, 'NO_GDOCS_URL');
+    assert.strictEqual(gdocs.validateGoogleDocsWebAppUrl('https://script.google.com/home/projects/abc/edit').valid, false);
+    assert.strictEqual(gdocs.validateGoogleDocsWebAppUrl('https://script.google.com/macros/s/AKfycbTest123/exec').valid, true);
+
+    const scriptCode = gdocs.getGoogleDocsAppsScript();
+    assert.ok(scriptCode.includes('insertTable(0') && scriptCode.includes('DocumentApp'), 'Apps Script 必須將最新卡片插入 Google Docs 最上方 (index 0)');
+
+    let capturedUrl = '';
+    let capturedHeaders = null;
+    let capturedPayload = null;
+    const mockFetch = async (url, opts) => {
+      capturedUrl = url;
+      capturedHeaders = opts.headers;
+      capturedPayload = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          docId: 'doc-123',
+          docName: capturedPayload.docName,
+          docUrl: 'https://docs.google.com/document/d/doc-123/edit'
+        })
+      };
+    };
+
+    const resDefault = await gdocs.saveCardToGoogleDocs(
+      { isTest: true },
+      { googleDocsName: '單字卡', googleDocsWebAppUrl: 'https://script.google.com/macros/s/AKfycbTest123/exec' },
+      { fetchImpl: mockFetch }
+    );
+    assert.strictEqual(resDefault.ok, true);
+    assert.strictEqual(capturedUrl, 'https://script.google.com/macros/s/AKfycbTest123/exec');
+    assert.strictEqual(capturedHeaders['Content-Type'], 'text/plain;charset=utf-8');
+    assert.strictEqual(capturedPayload.docName, '單字卡');
+    assert.strictEqual(capturedPayload.card.mode, 'word');
+
+    const resCustom = await gdocs.saveCardToGoogleDocs(
+      { kzData: { mode: 'sentence', translation: '測試譯文' }, sourceText: 'Test sentence', overrideDocName: '我的英文筆記' },
+      { googleDocsWebAppUrl: 'https://script.google.com/macros/s/AKfycbTest123/exec' },
+      { fetchImpl: mockFetch }
+    );
+    assert.strictEqual(resCustom.docName, '我的英文筆記');
+    assert.strictEqual(capturedPayload.sourceText, 'Test sentence');
   });
 }
 

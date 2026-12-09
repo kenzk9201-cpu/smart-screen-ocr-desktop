@@ -65,6 +65,12 @@ contextBridge.exposeInMainWorld('smartOcrApi', {
   // 呼叫 KZ 結構化翻譯服務（單字回傳字根記憶卡片＋2 句例句；整句／段落回傳純粹翻譯）
   kzTranslate: (payload) => ipcRenderer.invoke('ai:kz-translate', payload),
 
+  // 將 KZ 翻譯卡片寫入 Google Docs 指定文件（預設「單字卡」）
+  saveToGoogleDocs: (payload) => ipcRenderer.invoke('gdocs:save-card', payload),
+
+  // 取得 Google Docs 同步用 Apps Script 程式碼（供設定頁一鍵複製）
+  getGoogleDocsScript: () => ipcRenderer.invoke('gdocs:script'),
+
   // 呼叫高品質自然語音合成服務（Edge 自然神經語音 / Google Gemini 官方自然語音）
   synthesizeSpeech: (payload) => ipcRenderer.invoke('tts:synthesize', payload),
 

@@ -297,6 +297,14 @@
     const testVoiceBtn = document.getElementById('testVoiceBtn');
     const voiceEngineHint = document.getElementById('voiceEngineHint');
 
+    // Google Docs 單字卡同步設定 DOM 元件
+    const googleDocsNameInput = document.getElementById('googleDocsNameInput');
+    const googleDocsWebAppUrlInput = document.getElementById('googleDocsWebAppUrlInput');
+    const copyGdocsScriptBtn = document.getElementById('copyGdocsScriptBtn');
+    const openScriptNewBtn = document.getElementById('openScriptNewBtn');
+    const testGdocsBtn = document.getElementById('testGdocsBtn');
+    const gdocsTestStatus = document.getElementById('gdocsTestStatus');
+
     const saveBtn = document.getElementById('saveBtn');
     const statusMsg = document.getElementById('statusMsg');
 
@@ -475,6 +483,10 @@
         const hasVoice = Array.from(preferredVoiceSelect.options).some((opt) => opt.value === targetVoice);
         preferredVoiceSelect.value = hasVoice ? targetVoice : '';
       }
+
+      // 套用 Google Docs 文件名稱（預設「單字卡」）與 Web App URL
+      googleDocsNameInput.value = currentSettings.googleDocsName || '單字卡';
+      googleDocsWebAppUrlInput.value = currentSettings.googleDocsWebAppUrl || '';
     }
 
     /**
@@ -845,6 +857,101 @@
       shortcutInput.dataset.prev = DEFAULT_SHORTCUT;
     });
 
+    // Google Docs Apps Script 一鍵複製、開啟 script.new 與實機測試寫入
+    copyGdocsScriptBtn.addEventListener('click', async () => {
+      if (!window.smartOcrApi || typeof window.smartOcrApi.getGoogleDocsScript !== 'function') {
+        showStatus('⚠️ 無法取得 Google Apps Script 程式碼', true);
+        return;
+      }
+      try {
+        const res = await window.smartOcrApi.getGoogleDocsScript();
+        const code = res?.script || '';
+        if (!code) {
+          showStatus('⚠️ 找不到 Apps Script 範本內容', true);
+          return;
+        }
+        if (typeof window.smartOcrApi.copyText === 'function') {
+          await window.smartOcrApi.copyText(code);
+        } else if (navigator.clipboard) {
+          await navigator.clipboard.writeText(code);
+        }
+        showStatus('✅ 已複製 Google Apps Script 程式碼！請至 script.new 貼上並部署', false);
+      } catch (err) {
+        showStatus(`⚠️ 複製腳本失敗：${err.message}`, true);
+      }
+    });
+
+    openScriptNewBtn.addEventListener('click', () => {
+      if (window.smartOcrApi && typeof window.smartOcrApi.openExternalUrl === 'function') {
+        window.smartOcrApi.openExternalUrl('https://script.new');
+      }
+    });
+
+    testGdocsBtn.addEventListener('click', async () => {
+      if (!window.smartOcrApi || typeof window.smartOcrApi.saveToGoogleDocs !== 'function') {
+        showStatus('⚠️ 無法連接 Google Docs 同步服務', true);
+        return;
+      }
+      const docName = googleDocsNameInput.value.trim() || '單字卡';
+      const webAppUrl = googleDocsWebAppUrlInput.value.trim();
+      if (!webAppUrl) {
+        showStatus('⚠️ 請先貼上 Google Apps Script Web App URL（以 /exec 結尾）', true);
+        googleDocsWebAppUrlInput.focus();
+        return;
+      }
+
+      testGdocsBtn.disabled = true;
+      testGdocsBtn.textContent = '⏳ 測試寫入中...';
+      gdocsTestStatus.style.display = 'block';
+      gdocsTestStatus.style.color = 'var(--text-secondary)';
+      gdocsTestStatus.textContent = `⏳ 正在將測試單字卡寫入 Google Docs「${docName}」...`;
+
+      try {
+        const res = await window.smartOcrApi.saveToGoogleDocs({
+          isTest: true,
+          overrideDocName: docName,
+          overrideWebAppUrl: webAppUrl
+        });
+        if (!res || !res.ok) {
+          const msg = res?.error === 'NO_GDOCS_URL'
+            ? '請先填入 Google Apps Script Web App URL'
+            : (res?.error || '測試寫入失敗');
+          gdocsTestStatus.style.color = '#fbbf24';
+          gdocsTestStatus.textContent = `⚠️ ${msg}`;
+          showStatus(`⚠️ ${msg}`, true);
+          return;
+        }
+        const savedDocName = res.data?.docName || docName;
+        const docUrl = res.data?.docUrl || '';
+        gdocsTestStatus.style.color = 'var(--badge-ok-text)';
+        gdocsTestStatus.innerHTML = '';
+        const span = document.createElement('span');
+        span.textContent = `✅ 測試成功！已將測試卡片插入 Google Docs「${savedDocName}」最上方。`;
+        gdocsTestStatus.appendChild(span);
+        if (docUrl && /^https?:\/\//i.test(docUrl)) {
+          const link = document.createElement('a');
+          link.href = '#';
+          link.textContent = ' 點我開啟文件 ↗';
+          link.style.marginLeft = '6px';
+          link.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            if (window.smartOcrApi && typeof window.smartOcrApi.openExternalUrl === 'function') {
+              window.smartOcrApi.openExternalUrl(docUrl);
+            }
+          });
+          gdocsTestStatus.appendChild(link);
+        }
+        showStatus(`✅ Google Docs「${savedDocName}」連線與寫入測試成功！`, false);
+      } catch (err) {
+        gdocsTestStatus.style.color = '#fbbf24';
+        gdocsTestStatus.textContent = `⚠️ 測試發生錯誤：${err.message}`;
+        showStatus(`⚠️ Google Docs 測試失敗：${err.message}`, true);
+      } finally {
+        testGdocsBtn.disabled = false;
+        testGdocsBtn.textContent = '🧪 測試寫入 Google Docs';
+      }
+    });
+
     // 儲存設定按鈕：同步儲存所有欄位、主題配色與語音設定至主程序並廣播至所有視窗
     saveBtn.addEventListener('click', async () => {
       const geminiApiKey = apiKeyInput.value.trim();
@@ -866,6 +973,8 @@
       };
       const themePreset = currentSettings.themePreset || 'midnight';
       const customTheme = readCustomThemeFromPickers();
+      const googleDocsName = googleDocsNameInput.value.trim() || '單字卡';
+      const googleDocsWebAppUrl = googleDocsWebAppUrlInput.value.trim();
 
       if (geminiModel === '__custom__' && !customModelId) {
         showStatus('⚠️ 請輸入自訂模型 ID！', true);
@@ -894,7 +1003,9 @@
         edgeVoiceMap,
         geminiTtsVoice,
         themePreset,
-        customTheme
+        customTheme,
+        googleDocsName,
+        googleDocsWebAppUrl
       };
 
       if (!window.smartOcrApi || typeof window.smartOcrApi.saveSettings !== 'function') {

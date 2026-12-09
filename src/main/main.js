@@ -25,6 +25,7 @@ const { createSettingsStore, DEFAULT_SETTINGS } = require('./settingsStore');
 const { toElectronAccelerator, formatShortcutForDisplay, DEFAULT_SHORTCUT } = require('./shortcutHelper');
 const { handleCropOCR, handleAIChat, handleKzTranslate, parseDataUrl, preconnectAiEndpoint } = require('./aiService');
 const { synthesizeSpeech, getTtsOptions } = require('./ttsService');
+const { saveCardToGoogleDocs, getGoogleDocsAppsScript } = require('./googleDocsService');
 const {
   buildLoginItemSettings,
   buildLoginItemQueryOptions,
@@ -802,6 +803,21 @@ function registerIpcHandlers() {
     } catch (err) {
       return { ok: false, error: err.message || String(err) };
     }
+  });
+
+  // 將 KZ 翻譯卡片儲存至使用者 Google Docs 指定文件（預設「單字卡」，最新插在最上方）
+  ipcMain.handle('gdocs:save-card', async (_event, payload) => {
+    try {
+      const data = await saveCardToGoogleDocs(payload, currentSettings);
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
+
+  // 取得可一鍵複製貼上的 Google Apps Script 程式碼
+  ipcMain.handle('gdocs:script', async () => {
+    return { ok: true, script: getGoogleDocsAppsScript() };
   });
 
   // 執行高品質自然語音合成（Edge 自然神經語音 / Google Gemini 官方自然語音）

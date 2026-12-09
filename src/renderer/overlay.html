@@ -297,6 +297,32 @@
           </select>
         </div>
 
+        <!-- Google Docs 單字卡儲存設定（文件名稱預設「單字卡」） -->
+        <div class="form-group">
+          <label for="modalGoogleDocsNameInput">📄 Google Docs 單字卡同步（預設文件名稱：單字卡）</label>
+          <div class="voice-modal-row" style="margin-bottom: 6px;">
+            <input
+              type="text"
+              class="form-control"
+              id="modalGoogleDocsNameInput"
+              autocomplete="off"
+              spellcheck="false"
+              value="單字卡"
+              placeholder="文件名稱（預設：單字卡）"
+              style="flex: 0.9;"
+            />
+            <button class="action-btn" id="modalCopyGdocsScriptBtn" type="button" title="複製 Google Apps Script 程式碼">📋 複製腳本</button>
+          </div>
+          <input
+            type="text"
+            class="form-control"
+            id="modalGoogleDocsUrlInput"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="貼上 Apps Script Web App URL (https://script.google.com/macros/s/.../exec)"
+          />
+        </div>
+
         <div class="modal-footer">
           <a href="#" id="getGeminiKeyLink" class="external-link">🔑 免費取得 Gemini API Key ↗</a>
           <div class="modal-footer-btns">

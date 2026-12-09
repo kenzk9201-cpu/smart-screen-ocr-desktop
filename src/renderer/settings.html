@@ -1055,6 +1055,46 @@
       </div>
     </div>
 
+    <hr class="section-divider" />
+
+    <!-- Google Docs 單字卡自動同步設定（30 秒免審核 Apps Script Web App） -->
+    <div class="field">
+      <label for="googleDocsNameInput">📄 Google Docs 單字卡自動同步設定（翻譯卡片一鍵存檔，最新插在文件最上方）</label>
+      <div class="grid-2" style="margin-bottom: 10px;">
+        <div>
+          <label for="googleDocsNameInput" style="font-size: 12.5px; margin-bottom: 5px;">📝 儲存的文件名稱（自動尋找或新建）</label>
+          <input
+            type="text"
+            id="googleDocsNameInput"
+            autocomplete="off"
+            spellcheck="false"
+            value="單字卡"
+            placeholder="預設：單字卡"
+          />
+        </div>
+        <div>
+          <label for="googleDocsWebAppUrlInput" style="font-size: 12.5px; margin-bottom: 5px;">🔗 Google Apps Script Web App URL</label>
+          <input
+            type="text"
+            id="googleDocsWebAppUrlInput"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="貼上 https://script.google.com/macros/s/.../exec"
+          />
+        </div>
+      </div>
+
+      <div class="shortcut-row" style="flex-wrap: wrap;">
+        <button type="button" id="copyGdocsScriptBtn" class="secondary-btn">📋 一鍵複製 Apps Script 程式碼</button>
+        <button type="button" id="openScriptNewBtn" class="secondary-btn">🌐 開啟 script.new ↗</button>
+        <button type="button" id="testGdocsBtn" class="secondary-btn">🧪 測試寫入 Google Docs</button>
+      </div>
+      <div class="hint" id="gdocsTestStatus" style="margin-top: 8px; display: none;"></div>
+      <div class="hint">
+        <strong>30 秒免審核設定：</strong>① 點「一鍵複製程式碼」→ ② 開啟 <code>script.new</code> 貼上覆蓋 → ③ 右上角「部署」→「新增部署作業」→ 選「網頁應用程式」（執行身分：<strong>我</strong>、誰可以存取：<strong>所有人</strong>）→ ④ 複製 <code>/exec</code> 結尾網址貼上即可（Windows、Mac 與 iPhone/iPad 共用同一網址）。
+      </div>
+    </div>
+
     <!-- 儲存設定列 -->
     <div class="btn-row">
       <button type="button" id="saveBtn" class="primary-btn">💾 儲存設定</button>

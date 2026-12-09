@@ -62,7 +62,9 @@
     edgeVoiceMap: { ...DEFAULT_EDGE_VOICE_MAP },
     geminiTtsVoice: 'Kore',
     themePreset: 'midnight',
-    customTheme: { ...DEFAULT_CUSTOM_THEME }
+    customTheme: { ...DEFAULT_CUSTOM_THEME },
+    googleDocsName: '單字卡',
+    googleDocsWebAppUrl: ''
   };
 
   // DOM 快捷查詢函式
@@ -1213,6 +1215,9 @@
           onCopy: async (textToCopy, toastMsg) => {
             await copyToClipboard(textToCopy);
             showToast(toastMsg || '✅ 已複製！');
+          },
+          onSaveGoogleDocs: async (cardData) => {
+            return await handleSaveKzCardToGoogleDocs(cardData, selectedText);
           }
         });
         const plainSummary = window.SmartOcrKzCard.formatKzPlainText(kzData);
@@ -1223,11 +1228,55 @@
         renderModelBubbleContent(loadingBubble, fallback);
       }
 
+      // 將捲軸精準置頂至本次 KZ 翻譯卡片開頭，讓使用者直接看到單字與字根色塊（避免捲到最底例句）
       const container = $('chatMessages');
-      container.scrollTop = container.scrollHeight;
+      requestAnimationFrame(() => {
+        if (container.children.length <= 1) {
+          container.scrollTop = 0;
+        } else {
+          loadingBubble.scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
+      });
     } catch (err) {
       $('sendChatBtn').disabled = false;
       loadingBubble.innerHTML = `⚠️ 發生錯誤：${escapeHtml(err.message)}`;
+    }
+  }
+
+  /**
+   * 將 KZ 單字卡或翻譯結果儲存至 Google Docs 指定文件（預設「單字卡」，最新插在最上方）
+   * @param {object} kzData - 結構化 KZ 翻譯卡片資料
+   * @param {string} sourceText - 原文文字
+   * @returns {Promise<boolean>} 是否儲存成功
+   */
+  async function handleSaveKzCardToGoogleDocs(kzData, sourceText) {
+    if (!window.smartOcrApi || typeof window.smartOcrApi.saveToGoogleDocs !== 'function') {
+      showToast('⚠️ 無法連接 Google Docs 儲存服務');
+      return false;
+    }
+
+    try {
+      const res = await window.smartOcrApi.saveToGoogleDocs({
+        kzData,
+        sourceText
+      });
+
+      if (!res || !res.ok) {
+        if (res?.error === 'NO_GDOCS_URL') {
+          showToast('⚠️ 請先設定 Google Docs Web App URL（30 秒免審核設定）');
+          openSettingsModal();
+          return false;
+        }
+        showToast(`⚠️ 儲存失敗：${res?.error || '無法寫入 Google Docs'}`);
+        return false;
+      }
+
+      const savedDocName = res.data?.docName || currentSettings.googleDocsName || '單字卡';
+      showToast(`✅ 已存至 Google Docs「${savedDocName}」最上方！`);
+      return true;
+    } catch (err) {
+      showToast(`⚠️ 儲存發生錯誤：${err.message}`);
+      return false;
     }
   }
 
@@ -1464,6 +1513,8 @@
     $('modalTtsEngineSelect').value = currentSettings.ttsEngine || 'edge-neural';
     await populateVoiceSelects();
     $('modalSpeechRateSelect').value = String(clampSpeechRate(currentSettings.speechRate));
+    $('modalGoogleDocsNameInput').value = currentSettings.googleDocsName || '單字卡';
+    $('modalGoogleDocsUrlInput').value = currentSettings.googleDocsWebAppUrl || '';
     $('settingsModal').style.display = 'flex';
   }
 
@@ -1638,7 +1689,23 @@
       if ($('modalSpeechRateSelect')) $('modalSpeechRateSelect').value = String(currentSettings.speechRate);
     });
 
-    // 儲存設定 Modal 變更（同步配色主題與自然語音設定）
+    $('modalCopyGdocsScriptBtn').addEventListener('click', async () => {
+      if (!window.smartOcrApi || typeof window.smartOcrApi.getGoogleDocsScript !== 'function') {
+        showToast('⚠️ 無法取得 Apps Script 程式碼');
+        return;
+      }
+      try {
+        const res = await window.smartOcrApi.getGoogleDocsScript();
+        if (res?.script) {
+          await copyToClipboard(res.script);
+          showToast('✅ 已複製 Google Apps Script！請至 script.new 貼上部署');
+        }
+      } catch (err) {
+        showToast(`⚠️ 複製失敗：${err.message}`);
+      }
+    });
+
+    // 儲存設定 Modal 變更（同步配色主題、自然語音與 Google Docs 單字卡設定）
     $('saveSettingsBtn').addEventListener('click', async () => {
       const geminiApiKey = $('apiKeyInput').value.trim();
       const openaiApiKey = $('openaiApiKeyInput').value.trim();
@@ -1686,7 +1753,9 @@
         preferredVoiceName: ttsEngine === 'system-local'
           ? modalVoiceVal
           : (currentSettings.preferredVoiceName || ''),
-        speechRate
+        speechRate,
+        googleDocsName: $('modalGoogleDocsNameInput').value.trim() || '單字卡',
+        googleDocsWebAppUrl: $('modalGoogleDocsUrlInput').value.trim()
       };
 
       if (!window.smartOcrApi || typeof window.smartOcrApi.saveSettings !== 'function') {

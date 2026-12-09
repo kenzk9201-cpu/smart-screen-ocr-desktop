@@ -353,6 +353,40 @@
             </div>
             <button type="button" class="stage-btn" id="resetCustomThemeBtn">↩️ 還原預設色</button>
           </div>
+
+          <hr class="modal-divider" />
+
+          <!-- Google Docs 單字卡同步設定（與桌面版共用同一 Apps Script Web App） -->
+          <div class="form-group">
+            <label for="googleDocsNameInput">📄 Google Docs 單字卡同步（最新卡片自動插在最上方）</label>
+            <input
+              type="text"
+              id="googleDocsNameInput"
+              class="form-control"
+              autocomplete="off"
+              spellcheck="false"
+              value="單字卡"
+              placeholder="文件名稱（預設：單字卡）"
+              style="margin-bottom: 8px;"
+            />
+            <input
+              type="text"
+              id="googleDocsWebAppUrlInput"
+              class="form-control"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="貼上 Apps Script Web App URL (https://script.google.com/macros/s/.../exec)"
+            />
+            <div class="copy-url-row" style="margin-top: 8px; flex-wrap: wrap;">
+              <button type="button" class="stage-btn" id="copyGdocsScriptBtn">📋 複製腳本</button>
+              <button type="button" class="stage-btn" id="openScriptNewBtn">🌐 開啟 script.new ↗</button>
+              <button type="button" class="stage-btn" id="testGdocsBtn">🧪 測試寫入</button>
+            </div>
+            <p class="field-hint" id="gdocsStatusText" hidden></p>
+            <p class="field-hint">
+              與電腦版共用同一組 Google Apps Script 網址即可跨裝置同步儲存至 Google Docs「單字卡」。
+            </p>
+          </div>
         </div>
 
         <div class="modal-footer">

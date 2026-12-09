@@ -163,6 +163,7 @@
           <div class="kz-card-footer-actions">
             <button class="kz-mini-btn kz-speak-translation-btn" type="button" title="朗讀翻譯內容">🔊 朗讀譯文</button>
             <button class="kz-mini-btn kz-copy-all-btn" type="button" title="複製翻譯文字">📋 複製翻譯</button>
+            <button class="kz-mini-btn kz-save-gdocs-btn" type="button" title="將翻譯卡片儲存到 Google Docs（最新插在最上方）">📄 存到 Google Docs</button>
           </div>
         </div>
       `;
@@ -256,6 +257,7 @@
         ${examplesHtml}
         <div class="kz-card-footer-actions">
           <button class="kz-mini-btn kz-copy-all-btn" type="button">📋 複製單字卡片</button>
+          <button class="kz-mini-btn kz-save-gdocs-btn" type="button" title="將此單字卡儲存到 Google Docs（最新插在最上方）">📄 存到 Google Docs</button>
         </div>
       </div>
     `;
@@ -271,6 +273,7 @@
     if (!containerEl) return;
     const onSpeak = typeof handlers.onSpeak === 'function' ? handlers.onSpeak : () => {};
     const onCopy = typeof handlers.onCopy === 'function' ? handlers.onCopy : () => {};
+    const onSaveGoogleDocs = typeof handlers.onSaveGoogleDocs === 'function' ? handlers.onSaveGoogleDocs : null;
 
     containerEl.classList.add('kz-bubble-host');
     containerEl.innerHTML = buildKzCardHtml(kzData);
@@ -281,6 +284,33 @@
     if (copyAllBtn) {
       copyAllBtn.addEventListener('click', () => {
         onCopy(plainText, kzData.mode === 'word' ? '✅ 已複製 KZ 單字卡片！' : '✅ 已複製翻譯結果！');
+      });
+    }
+
+    // 儲存到 Google Docs 按鈕（防止連點重複寫入，顯示即時儲存狀態）
+    const saveGdocsBtn = containerEl.querySelector('.kz-save-gdocs-btn');
+    if (saveGdocsBtn && onSaveGoogleDocs) {
+      saveGdocsBtn.addEventListener('click', async () => {
+        if (saveGdocsBtn.disabled) return;
+        const originalText = saveGdocsBtn.textContent;
+        saveGdocsBtn.disabled = true;
+        saveGdocsBtn.textContent = '⏳ 儲存中...';
+        try {
+          const ok = await onSaveGoogleDocs(kzData, saveGdocsBtn);
+          if (ok) {
+            saveGdocsBtn.textContent = '✅ 已存至 Google Docs';
+            setTimeout(() => {
+              saveGdocsBtn.disabled = false;
+              saveGdocsBtn.textContent = originalText;
+            }, 2200);
+          } else {
+            saveGdocsBtn.disabled = false;
+            saveGdocsBtn.textContent = originalText;
+          }
+        } catch {
+          saveGdocsBtn.disabled = false;
+          saveGdocsBtn.textContent = originalText;
+        }
       });
     }
 

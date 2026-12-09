@@ -14,10 +14,11 @@ directories:
   output: dist
   buildResources: build
 
-# 打包時納入封裝的檔案清單
+# 打包時納入封裝的檔案清單（含 Google Docs Apps Script 範本檔供設定頁一鍵複製）
 files:
   - src/**/*
   - assets/**/*
+  - scripts/google-docs-webapp.gs
   - package.json
 
 # 啟用 ASAR 封裝以提升啟動速度並縮減檔案散落

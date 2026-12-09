@@ -43,7 +43,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   edgeVoiceMap: DEFAULT_EDGE_VOICE_MAP,
   geminiTtsVoice: 'Kore',
   themePreset: 'midnight',
-  customTheme: DEFAULT_CUSTOM_THEME
+  customTheme: DEFAULT_CUSTOM_THEME,
+  googleDocsName: '單字卡',
+  googleDocsWebAppUrl: ''
 });
 
 // 允許的自訂供應商類型清單
@@ -291,6 +293,16 @@ function sanitizeSettings(raw) {
 
   const customTheme = sanitizeCustomTheme(input.customTheme);
 
+  // Google Docs 單字卡同步設定（預設文件名稱為「單字卡」）
+  const rawDocsName = typeof input.googleDocsName === 'string'
+    ? input.googleDocsName.trim()
+    : '';
+  const googleDocsName = rawDocsName || DEFAULT_SETTINGS.googleDocsName;
+
+  const googleDocsWebAppUrl = typeof input.googleDocsWebAppUrl === 'string'
+    ? input.googleDocsWebAppUrl.trim()
+    : DEFAULT_SETTINGS.googleDocsWebAppUrl;
+
   return {
     geminiApiKey,
     openaiApiKey,
@@ -306,7 +318,9 @@ function sanitizeSettings(raw) {
     edgeVoiceMap,
     geminiTtsVoice,
     themePreset,
-    customTheme
+    customTheme,
+    googleDocsName,
+    googleDocsWebAppUrl
   };
 }
 

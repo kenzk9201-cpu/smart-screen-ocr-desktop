@@ -53,7 +53,9 @@
       preferredVoiceName: '',
       speechRate: DEFAULT_SPEECH_RATE,
       themePreset: 'midnight',
-      customTheme: { ...DEFAULT_CUSTOM_THEME }
+      customTheme: { ...DEFAULT_CUSTOM_THEME },
+      googleDocsName: '單字卡',
+      googleDocsWebAppUrl: ''
     };
 
     try {
@@ -1145,6 +1147,9 @@
           onCopy: async (textToCopy, toastMsg) => {
             await copyToClipboard(textToCopy);
             showToast(toastMsg || '✅ 已複製！');
+          },
+          onSaveGoogleDocs: async (cardData) => {
+            return await handleSaveKzCardToGoogleDocs(cardData, selectedText);
           }
         });
         const plainSummary = window.SmartOcrKzCard.formatKzPlainText(kzData);
@@ -1154,8 +1159,15 @@
         renderModelBubble(loadingBubble, kzData?.translation || kzData?.meaning || '（無翻譯內容）');
       }
 
+      // 將捲軸精準置頂至本次 KZ 翻譯卡片開頭，讓使用者直接看到單字與字根色塊（避免捲到最底例句）
       const container = $('chatMessages');
-      container.scrollTop = container.scrollHeight;
+      requestAnimationFrame(() => {
+        if (container.children.length <= 1) {
+          container.scrollTop = 0;
+        } else {
+          loadingBubble.scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
+      });
     } catch (err) {
       $('sendChatBtn').disabled = false;
       if (err.message === 'NO_API_KEY' || err.message === 'NO_OPENAI_API_KEY') {
@@ -1165,6 +1177,29 @@
         return;
       }
       loadingBubble.textContent = `⚠️ 翻譯失敗：${err.message}`;
+    }
+  }
+
+  /**
+   * 將 KZ 單字卡或翻譯結果同步儲存至 Google Docs 指定文件（預設「單字卡」）
+   */
+  async function handleSaveKzCardToGoogleDocs(kzData, sourceText) {
+    try {
+      const res = await window.SmartOcrAiClient.saveCardToGoogleDocs(
+        { kzData, sourceText },
+        settings
+      );
+      const savedName = res?.docName || settings.googleDocsName || '單字卡';
+      showToast(`✅ 已存至 Google Docs「${savedName}」最上方！`);
+      return true;
+    } catch (err) {
+      if (err.message === 'NO_GDOCS_URL') {
+        showToast('⚠️ 請先至設定頁填入 Google Docs Web App URL');
+        openSettingsModal();
+        return false;
+      }
+      showToast(`⚠️ 儲存失敗：${err.message}`);
+      return false;
     }
   }
 
@@ -1246,6 +1281,11 @@
     $('customAccentSecondary').value = ct.accentSecondary;
     $('customTextPrimary').value = ct.textPrimary;
     syncThemeChipsAndPreview(settings.themePreset || 'midnight', ct);
+
+    $('googleDocsNameInput').value = settings.googleDocsName || '單字卡';
+    $('googleDocsWebAppUrlInput').value = settings.googleDocsWebAppUrl || '';
+    $('gdocsStatusText').hidden = true;
+    $('gdocsStatusText').textContent = '';
 
     $('settingsModal').hidden = false;
   }
@@ -1513,6 +1553,47 @@
       syncThemeChipsAndPreview('custom', DEFAULT_CUSTOM_THEME);
     });
 
+    $('copyGdocsScriptBtn').addEventListener('click', async () => {
+      const code = window.SmartOcrAiClient.getGoogleDocsAppsScript();
+      await copyToClipboard(code);
+      showToast('✅ 已複製 Apps Script！請至 script.new 貼上部署');
+    });
+
+    $('openScriptNewBtn').addEventListener('click', () => {
+      window.open('https://script.new', '_blank', 'noopener,noreferrer');
+    });
+
+    $('testGdocsBtn').addEventListener('click', async () => {
+      const docName = $('googleDocsNameInput').value.trim() || '單字卡';
+      const webAppUrl = $('googleDocsWebAppUrlInput').value.trim();
+      const statusEl = $('gdocsStatusText');
+      if (!webAppUrl) {
+        showToast('⚠️ 請先貼上 Google Apps Script Web App URL');
+        $('googleDocsWebAppUrlInput').focus();
+        return;
+      }
+
+      $('testGdocsBtn').disabled = true;
+      $('testGdocsBtn').textContent = '⏳ 測試中...';
+      statusEl.hidden = false;
+      statusEl.textContent = `⏳ 正在將測試單字卡寫入 Google Docs「${docName}」...`;
+
+      try {
+        const res = await window.SmartOcrAiClient.saveCardToGoogleDocs(
+          { isTest: true, overrideDocName: docName, overrideWebAppUrl: webAppUrl },
+          settings
+        );
+        statusEl.textContent = `✅ 測試成功！已將測試卡片插入 Google Docs「${res.docName || docName}」最上方。`;
+        showToast(`✅ Google Docs「${res.docName || docName}」寫入成功！`);
+      } catch (err) {
+        statusEl.textContent = `⚠️ 測試失敗：${err.message}`;
+        showToast(`⚠️ 測試失敗：${err.message}`);
+      } finally {
+        $('testGdocsBtn').disabled = false;
+        $('testGdocsBtn').textContent = '🧪 測試寫入';
+      }
+    });
+
     $('saveSettingsBtn').addEventListener('click', () => {
       const geminiModel = $('modelSelect').value;
       const customModelId = $('customModelIdInput').value.trim();
@@ -1534,7 +1615,9 @@
         preferredVoiceName: $('systemVoiceSelect').value,
         speechRate: clampSpeechRate($('speechRateRange').value),
         themePreset: previewThemePreset,
-        customTheme: readCustomThemePickers()
+        customTheme: readCustomThemePickers(),
+        googleDocsName: $('googleDocsNameInput').value.trim() || '單字卡',
+        googleDocsWebAppUrl: $('googleDocsWebAppUrlInput').value.trim()
       });
 
       closeSettingsModal(false);

@@ -868,9 +868,255 @@ ${cleanText}
     return parseKzTranslateResponse(rawReply, selectedText, mode);
   }
 
+  // ==================== Google Docs 單字卡自動同步（Apps Script Web App） ====================
+
+  const DEFAULT_GOOGLE_DOCS_NAME = '單字卡';
+
+  const SAMPLE_TEST_WORD_CARD = Object.freeze({
+    mode: 'word',
+    word: 'unclear',
+    phonetic: '[ʌnˈklɪr]',
+    pos: 'adj.',
+    meaning: '不清楚的;不明確的;模糊的',
+    memoryTip: 'un-＝否定、反轉，un-clear 表示「不清楚的」。',
+    morphemes: [
+      { type: 'prefix', label: '字首', part: 'un', meaning: '否定、反轉' },
+      { type: 'root', label: '字根', part: 'clear', meaning: '核心字幹' }
+    ],
+    examples: [
+      { en: 'The instructions were unclear.', zh: '說明不太清楚。' },
+      { en: 'It remains unclear when the project will finish.', zh: '目前仍不清楚這個專案何時會完成。' }
+    ]
+  });
+
+  // 內建可離線一鍵複製之 Google Apps Script 程式碼（最新卡片插入文件最上方）
+  const GOOGLE_DOCS_APPS_SCRIPT_TEMPLATE = `/**
+ * Smart Screen OCR - Google Docs 單字卡自動同步腳本 (Google Apps Script)
+ * 部署方式：前往 https://script.new 貼上本程式碼 → 部署 → 新增部署作業 → 網頁應用程式
+ * 「執行身分：我」、「誰可以存取：所有人」→ 複製 /exec 結尾網址貼回設定頁即可！
+ */
+function doGet() {
+  return buildJsonResponse({ ok: true, service: 'Smart Screen OCR Google Docs Sync' });
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var payload = JSON.parse(rawBody);
+    var docName = String(payload.docName || '單字卡').trim() || '單字卡';
+    var card = payload.card || {};
+    var sourceText = String(payload.sourceText || '').trim();
+    var savedAt = String(payload.savedAt || Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Taipei', 'yyyy/MM/dd HH:mm'));
+
+    var doc = findOrCreateGoogleDoc(docName);
+    var body = doc.getBody();
+    var cardTable = body.insertTable(0, [['']]);
+    cardTable.setBorderColor('#cbd5e1');
+    cardTable.setBorderWidth(1);
+    var cell = cardTable.getCell(0, 0);
+    cell.setBackgroundColor('#ffffff').setPaddingTop(10).setPaddingBottom(10).setPaddingLeft(12).setPaddingRight(12);
+
+    if (card.mode === 'word') {
+      renderWordCardInCell(cell, card, savedAt);
+    } else {
+      renderSentenceCardInCell(cell, card, sourceText, savedAt);
+    }
+    var spacer = body.insertParagraph(1, '');
+    spacer.setSpacingBefore(0).setSpacingAfter(6);
+    doc.saveAndClose();
+
+    return buildJsonResponse({ ok: true, docId: doc.getId(), docName: doc.getName(), docUrl: doc.getUrl(), savedAt: savedAt });
+  } catch (err) {
+    return buildJsonResponse({ ok: false, error: (err && err.message) ? err.message : String(err) });
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+function findOrCreateGoogleDoc(docName) {
+  var files = DriveApp.getFilesByName(docName);
+  while (files.hasNext()) {
+    var file = files.next();
+    if (!file.isTrashed() && file.getMimeType() === MimeType.GOOGLE_DOCS) {
+      return DocumentApp.openById(file.getId());
+    }
+  }
+  return DocumentApp.create(docName);
+}
+
+function getMorphemeColor(type) {
+  var t = String(type || '').toLowerCase();
+  if (t === 'prefix' || t === '字首') return '#c01818';
+  if (t === 'suffix' || t === '字尾') return '#059669';
+  return '#0088cc';
+}
+
+function renderWordCardInCell(cell, card, savedAt) {
+  var word = String(card.word || '').trim();
+  var phonetic = String(card.phonetic || '').trim();
+  var pos = String(card.pos || '').trim();
+  var meaning = String(card.meaning || '').trim();
+  var memoryTip = String(card.memoryTip || '').trim();
+  var morphemes = Array.isArray(card.morphemes) && card.morphemes.length > 0
+    ? card.morphemes : [{ type: 'root', label: '字根', part: word, meaning: '核心字幹' }];
+
+  var headPara = cell.getChild(0).asParagraph();
+  headPara.setSpacingBefore(0).setSpacingAfter(4);
+  for (var i = 0; i < morphemes.length; i++) {
+    var m = morphemes[i];
+    var part = String(m.part || '').trim();
+    if (!part) continue;
+    headPara.appendText(' ' + part + ' ').setBackgroundColor(getMorphemeColor(m.type)).setForegroundColor('#ffffff').setBold(true).setFontSize(13);
+  }
+  if (phonetic) headPara.appendText('  ' + phonetic).setBackgroundColor(null).setForegroundColor('#475569').setBold(false).setFontSize(11);
+  if (pos) headPara.appendText(' ' + pos).setBackgroundColor(null).setForegroundColor('#64748b').setItalic(true).setBold(false).setFontSize(11);
+  if (meaning) headPara.appendText('  ' + meaning).setBackgroundColor(null).setForegroundColor('#0f172a').setItalic(false).setBold(true).setFontSize(11.5);
+
+  if (memoryTip) {
+    var tipPara = cell.appendParagraph('');
+    tipPara.setSpacingBefore(2).setSpacingAfter(4);
+    tipPara.appendText(' 記憶技巧 ').setBackgroundColor('#64748b').setForegroundColor('#ffffff').setBold(true).setFontSize(9);
+    tipPara.appendText('  ' + memoryTip).setBackgroundColor(null).setForegroundColor('#334155').setBold(false).setFontSize(10);
+  }
+
+  var morphPara = cell.appendParagraph('');
+  morphPara.setSpacingBefore(2).setSpacingAfter(6);
+  for (var j = 0; j < morphemes.length; j++) {
+    var item = morphemes[j];
+    var pText = String(item.part || '').trim();
+    if (!pText) continue;
+    var label = String(item.label || (item.type === 'prefix' ? '字首' : item.type === 'suffix' ? '字尾' : '字根'));
+    morphPara.appendText(' ' + label + ' ').setBackgroundColor(getMorphemeColor(item.type)).setForegroundColor('#ffffff').setBold(true).setFontSize(9);
+    morphPara.appendText(' ' + pText + ' ').setBackgroundColor(null).setForegroundColor('#0f172a').setBold(true).setFontSize(10);
+    morphPara.appendText(String(item.meaning || '').trim() + (j < morphemes.length - 1 ? '    ' : '')).setBackgroundColor(null).setForegroundColor('#475569').setBold(false).setFontSize(9.5);
+  }
+
+  var examples = Array.isArray(card.examples) ? card.examples.slice(0, 2) : [];
+  if (examples.length > 0) {
+    var exHeader = cell.appendParagraph('實用例句');
+    exHeader.setSpacingBefore(3).setSpacingAfter(2).editAsText().setForegroundColor('#64748b').setBold(true).setFontSize(9);
+    for (var k = 0; k < examples.length; k++) {
+      var ex = examples[k] || {};
+      if (ex.en) cell.appendParagraph((k + 1) + '. ' + String(ex.en).trim()).setSpacingBefore(1).setSpacingAfter(1).editAsText().setForegroundColor('#0f172a').setBold(false).setFontSize(10);
+      if (ex.zh) cell.appendParagraph('    ' + String(ex.zh).trim()).setSpacingBefore(0).setSpacingAfter(3).editAsText().setForegroundColor('#475569').setBold(false).setFontSize(9.5);
+    }
+  }
+  cell.appendParagraph('儲存時間：' + savedAt).setAlignment(DocumentApp.HorizontalAlignment.RIGHT).setSpacingBefore(2).setSpacingAfter(0).editAsText().setForegroundColor('#94a3b8').setFontSize(8.5);
+}
+
+function renderSentenceCardInCell(cell, card, sourceText, savedAt) {
+  var firstPara = cell.getChild(0).asParagraph();
+  firstPara.setSpacingBefore(0).setSpacingAfter(4);
+  var translation = String(card.translation || '').trim() || '（無翻譯內容）';
+  if (sourceText) {
+    firstPara.appendText('原文：').setForegroundColor('#64748b').setBold(true).setFontSize(9.5);
+    firstPara.appendText(sourceText).setForegroundColor('#475569').setBold(false).setFontSize(9.5);
+    cell.appendParagraph(translation).setSpacingBefore(2).setSpacingAfter(4).editAsText().setForegroundColor('#0f172a').setBold(false).setFontSize(11);
+  } else {
+    firstPara.appendText(translation).setForegroundColor('#0f172a').setBold(false).setFontSize(11);
+  }
+  cell.appendParagraph('儲存時間：' + savedAt).setAlignment(DocumentApp.HorizontalAlignment.RIGHT).setSpacingBefore(2).setSpacingAfter(0).editAsText().setForegroundColor('#94a3b8').setFontSize(8.5);
+}
+
+function buildJsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  /**
+   * 驗證 Google Apps Script Web App URL 格式
+   */
+  function validateGoogleDocsWebAppUrl(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) {
+      return { valid: false, url: '', error: 'NO_GDOCS_URL' };
+    }
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/\s]+\/exec(?:\?.*)?$/i.test(url)) {
+      return {
+        valid: false,
+        url,
+        error: '網址格式不正確，請貼上以 https://script.google.com/macros/s/.../exec 結尾的網頁應用程式網址。'
+      };
+    }
+    return { valid: true, url, error: '' };
+  }
+
+  /**
+   * 取得可一鍵複製之 Google Apps Script 程式碼
+   */
+  function getGoogleDocsAppsScript() {
+    return GOOGLE_DOCS_APPS_SCRIPT_TEMPLATE;
+  }
+
+  /**
+   * 透過 CORS 友善之 text/plain POST 將 KZ 翻譯卡片寫入 Google Docs 最上方
+   */
+  async function saveCardToGoogleDocs(payload, rawSettings, options = {}) {
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('執行環境缺少 fetch 函式');
+    }
+
+    const settings = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
+    const docName = String(payload?.overrideDocName ?? settings.googleDocsName ?? DEFAULT_GOOGLE_DOCS_NAME).trim() || DEFAULT_GOOGLE_DOCS_NAME;
+    const rawUrl = payload?.overrideWebAppUrl !== undefined ? payload.overrideWebAppUrl : settings.googleDocsWebAppUrl;
+    const urlCheck = validateGoogleDocsWebAppUrl(rawUrl);
+    if (!urlCheck.valid) {
+      throw new Error(urlCheck.error);
+    }
+
+    const card = payload?.isTest ? SAMPLE_TEST_WORD_CARD : payload?.kzData;
+    if (!card || typeof card !== 'object') {
+      throw new Error('缺少要儲存的翻譯卡片資料');
+    }
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const savedAt = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+    const response = await fetchImpl(urlCheck.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      redirect: 'follow',
+      body: JSON.stringify({
+        docName,
+        card,
+        sourceText: String(payload?.sourceText || '').trim(),
+        savedAt
+      })
+    });
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      throw new Error(`Google Docs 同步失敗 (${response.status})`);
+    }
+
+    let parsed = null;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new Error('Google Apps Script 回傳非 JSON，請確認部署「誰可以存取」已設為「所有人」。');
+    }
+
+    if (!parsed || !parsed.ok) {
+      throw new Error(parsed?.error || 'Google Docs 寫入失敗');
+    }
+
+    return {
+      ok: true,
+      docId: parsed.docId || '',
+      docName: parsed.docName || docName,
+      docUrl: parsed.docUrl || '',
+      savedAt: parsed.savedAt || savedAt
+    };
+  }
+
   return {
     DEFAULT_MODEL,
     DEFAULT_OPENAI_BASE_URL,
+    DEFAULT_GOOGLE_DOCS_NAME,
+    SAMPLE_TEST_WORD_CARD,
     GEMINI_TTS_MODEL,
     GEMINI_TTS_VOICES,
     MOBILE_CHAT_SYSTEM_PROMPT,
@@ -884,6 +1130,8 @@ ${cleanText}
     detectSingleEnglishWord,
     buildKzTranslatePrompt,
     parseKzTranslateResponse,
+    validateGoogleDocsWebAppUrl,
+    getGoogleDocsAppsScript,
     base64ToUint8Array,
     uint8ArrayToBase64,
     pcmToWavBytes,
@@ -894,6 +1142,7 @@ ${cleanText}
     handleAIChat: chatWithAi,
     kzTranslate,
     handleKzTranslate: kzTranslate,
+    saveCardToGoogleDocs,
     synthesizeGeminiSpeech
   };
 });

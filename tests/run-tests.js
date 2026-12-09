@@ -823,6 +823,8 @@ async function testAssetsAndBuildConfig() {
     assert.ok(workflow.includes('windows-latest') && workflow.includes('macos-latest'), 'GitHub Actions 必須同時建置 windows-latest 與 macos-latest');
 
     assert.ok(fs.existsSync(path.join(ROOT_DIR, 'start-win.bat')), '缺少 start-win.bat');
+    const winBatRaw = fs.readFileSync(path.join(ROOT_DIR, 'start-win.bat'), 'utf8');
+    assert.ok(winBatRaw.includes('\r\n') && !winBatRaw.replace(/\r\n/g, '').includes('\n'), 'start-win.bat 必須使用 Windows CRLF 換行以避免 cmd.exe 解析閃退');
     assert.ok(fs.existsSync(path.join(ROOT_DIR, 'start-mac.command')), '缺少 start-mac.command');
     assert.ok(fs.existsSync(path.join(ROOT_DIR, 'README.md')), '缺少 README.md');
   });
